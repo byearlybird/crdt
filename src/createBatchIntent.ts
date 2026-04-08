@@ -10,12 +10,12 @@ import {
 } from "./createMutationRuntime.ts";
 import { mergeDelta, mustGet } from "./helpers.ts";
 import type {
-	StoreConfig,
+	CollectionsConfig,
 	StoreSingleMutateEvent,
 	StoreTransaction,
 } from "./types.ts";
 
-export function createBatchIntent<C extends StoreConfig>(
+export function createBatchIntent<C extends CollectionsConfig>(
 	collections: ReadonlyMap<string, CollectionState>,
 	getCollectionData: (name: string) => ReadonlyMap<string, unknown>,
 	transaction: (tx: StoreTransaction<C>) => void,

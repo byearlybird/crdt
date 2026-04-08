@@ -14,6 +14,7 @@ import {
 import type {
 	CollectionConfig,
 	CollectionHandle,
+	CollectionsConfig,
 	SchemaCollectionConfig,
 	Store,
 	StoreConfig,
@@ -39,7 +40,9 @@ export function collection(
 	return config;
 }
 
-function createCollections(config: StoreConfig): Map<string, CollectionState> {
+function createCollections(
+	config: CollectionsConfig,
+): Map<string, CollectionState> {
 	const collections = new Map<string, CollectionState>();
 	for (const [name, cfg] of Object.entries(config)) {
 		const schema =
@@ -180,9 +183,11 @@ function createCollectionHandle<T, Id extends string, TInput = T>(
 	};
 }
 
-export function createStore<C extends StoreConfig>(config: C): Store<C> {
-	const collections = createCollections(config);
-	const runtime = createMutationRuntime(collections);
+export function createStore<C extends CollectionsConfig>(
+	config: StoreConfig<C>,
+): Store<C> {
+	const collections = createCollections(config.collections);
+	const runtime = createMutationRuntime(collections, config.persister);
 
 	return {
 		...Object.fromEntries(
@@ -206,7 +211,6 @@ export function createStore<C extends StoreConfig>(config: C): Store<C> {
 			return runtime.enqueue(intent);
 		},
 
-		use: runtime.use,
 		subscribe: runtime.subscribe,
 		dispose: runtime.dispose,
 	} as Store<C>;

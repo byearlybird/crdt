@@ -2,7 +2,7 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { AbortError, DisposedError } from "./errors.ts";
 import { mergeDelta, mustGet } from "./helpers.ts";
 import type {
-	StoreMiddleware,
+	StorePersister,
 	StoreMutateEvent,
 	StoreSingleMutateEvent,
 	StoreSubscribeEvent,
@@ -41,7 +41,6 @@ type Subscriber = {
 export type MutationRuntime = {
 	getCollectionData(name: string): ReadonlyMap<string, unknown>;
 	enqueue(intent: RuntimeIntent): Promise<void>;
-	use(middleware: StoreMiddleware): () => void;
 	subscribe(
 		callback: (event: StoreSubscribeEvent) => void,
 		options?: StoreSubscribeOptions,
@@ -127,10 +126,10 @@ function applyIntentToViews(
 
 export function createMutationRuntime(
 	collections: ReadonlyMap<string, CollectionState>,
+	persister?: StorePersister,
 ): MutationRuntime {
 	const pending: PendingIntent[] = [];
 	const subscribers = new Set<Subscriber>();
-	const middlewares = new Set<StoreMiddleware>();
 	const cachedData = new Map<string, ReadonlyMap<string, unknown>>();
 	let processing = false;
 	let disposed = false;
@@ -250,17 +249,14 @@ export function createMutationRuntime(
 
 			try {
 				const commitEvent = resolveEvent(intent);
-				const snapshot = [...middlewares];
-				for (const middleware of snapshot) {
-					if (middlewares.has(middleware)) {
-						await middleware({
-							event: commitEvent,
-							abort(reason?: string) {
-								throw new AbortError(reason);
-							},
-						});
-						if (disposed) return;
-					}
+				if (persister) {
+					await persister({
+						event: commitEvent,
+						abort(reason?: string) {
+							throw new AbortError(reason);
+						},
+					});
+					if (disposed) return;
 				}
 
 				pending.shift();
@@ -302,11 +298,6 @@ export function createMutationRuntime(
 		return promise;
 	}
 
-	function use(middleware: StoreMiddleware): () => void {
-		middlewares.add(middleware);
-		return () => middlewares.delete(middleware);
-	}
-
 	function subscribe(
 		callback: (event: StoreSubscribeEvent) => void,
 		options?: StoreSubscribeOptions,
@@ -329,7 +320,6 @@ export function createMutationRuntime(
 			col.committed.clear();
 		}
 		subscribers.clear();
-		middlewares.clear();
 		invalidateCache();
 	}
 
@@ -340,7 +330,6 @@ export function createMutationRuntime(
 	return {
 		getCollectionData,
 		enqueue,
-		use,
 		subscribe,
 		dispose,
 		assertNotDisposed,

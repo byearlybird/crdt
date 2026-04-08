@@ -22,9 +22,14 @@ export type SchemaCollectionConfig<
 	readonly initial?: StandardSchemaV1.InferOutput<S>[];
 };
 
-export type StoreConfig = {
+export type CollectionsConfig = {
 	// biome-ignore lint/suspicious/noExplicitAny: index signature requires any for contravariant T slot
 	[name: string]: CollectionConfig<any, any> | SchemaCollectionConfig<any, any>;
+};
+
+export type StoreConfig<C extends CollectionsConfig = CollectionsConfig> = {
+	readonly collections: C;
+	readonly persister?: StorePersister;
 };
 
 // --- Type inference ---
@@ -68,7 +73,7 @@ export type CollectionTransaction<T, Id extends string = string, TInput = T> = {
 	remove(id: Id): void;
 };
 
-export type StoreTransaction<C extends StoreConfig> = {
+export type StoreTransaction<C extends CollectionsConfig> = {
 	[K in keyof C]: CollectionTransaction<
 		InferRecord<C[K]>,
 		InferId<C[K]>,
@@ -121,18 +126,18 @@ export type StoreSubscribeOptions = {
 	readonly onError?: (error: unknown, event: StoreSubscribeEvent) => void;
 };
 
-// --- Middleware ---
+// --- Persister ---
 
-export type StoreMutateContext = {
+export type StorePersistContext = {
 	readonly event: StoreMutateEvent;
 	readonly abort: (reason?: string) => void;
 };
 
-export type StoreMiddleware = (ctx: StoreMutateContext) => void | Promise<void>;
+export type StorePersister = (ctx: StorePersistContext) => void | Promise<void>;
 
 // --- Store ---
 
-export type Store<C extends StoreConfig> = {
+export type Store<C extends CollectionsConfig> = {
 	[K in keyof C]: CollectionHandle<
 		InferRecord<C[K]>,
 		InferId<C[K]>,
@@ -140,7 +145,6 @@ export type Store<C extends StoreConfig> = {
 	>;
 } & {
 	batch(transaction: (tx: StoreTransaction<C>) => void): Promise<void>;
-	use(middleware: StoreMiddleware): () => void;
 	subscribe(
 		callback: (event: StoreSubscribeEvent) => void,
 		options?: StoreSubscribeOptions,
