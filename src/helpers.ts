@@ -20,9 +20,7 @@ export function parseWithSchema(
 ): unknown {
 	const result = schema["~standard"].validate(record);
 	if (result instanceof Promise) {
-		throw new TypeError(
-			"Async schema validation is not supported.",
-		);
+		throw new TypeError("Async schema validation is not supported.");
 	}
 	if (result.issues) {
 		throw new SchemaError(result.issues);

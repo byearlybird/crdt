@@ -346,6 +346,23 @@ describe("createStore", () => {
 			expect(store.items.data.get("generated-id")?.name).toBe("test");
 		});
 
+		test("update stores parsed schema output", async () => {
+			const store = createTestStore({
+				items: collection({
+					schema: z.object({
+						id: z.string(),
+						title: z.string().transform((value) => value.trim()),
+					}),
+					getId: (item) => item.id,
+					initial: [{ id: "1", title: "first" }],
+				}),
+			});
+
+			await store.items.update("1", { title: "  next  " });
+
+			expect(store.items.data.get("1")?.title).toBe("next");
+		});
+
 		test("batch insert accepts input type when schema has defaults", async () => {
 			const Schema = z.object({
 				id: z.string().default(() => "batch-id"),
@@ -375,6 +392,46 @@ describe("createStore", () => {
 			// Notes have no schema — any shape works
 			await store.notes.insert({ id: "n1", body: "free-form" });
 			expect(store.notes.data.has("n1")).toBe(true);
+		});
+	});
+
+	describe("convenience methods", () => {
+		test("single-op helpers match one-op batch behavior", async () => {
+			const direct = createTestStore({
+				tasks: collection({
+					getId: (t: Task) => t.id,
+					initial: [makeTask("1")],
+				}),
+			});
+			const batched = createTestStore({
+				tasks: collection({
+					getId: (t: Task) => t.id,
+					initial: [makeTask("1")],
+				}),
+			});
+			const directEvents: StoreSubscribeEvent[] = [];
+			const batchedEvents: StoreSubscribeEvent[] = [];
+
+			direct.subscribe((event) => directEvents.push(event));
+			batched.subscribe((event) => batchedEvents.push(event));
+
+			await direct.tasks.insert(makeTask("2"));
+			await batched.batch((tx) => {
+				tx.tasks.insert(makeTask("2"));
+			});
+
+			await direct.tasks.update("1", { status: "done" });
+			await batched.batch((tx) => {
+				tx.tasks.update("1", { status: "done" });
+			});
+
+			await direct.tasks.remove("2");
+			await batched.batch((tx) => {
+				tx.tasks.remove("2");
+			});
+
+			expect(direct.tasks.snapshot()).toEqual(batched.tasks.snapshot());
+			expect(directEvents).toEqual(batchedEvents);
 		});
 	});
 
@@ -758,7 +815,7 @@ describe("createStore", () => {
 		});
 	});
 
-	describe("rollback & rebase", () => {
+	describe("rollback & cascade", () => {
 		test("failed insert does not affect independent insert", async () => {
 			const store = createTestStore(
 				{
@@ -789,7 +846,7 @@ describe("createStore", () => {
 			expect(store.tasks.data.has("B")).toBe(true);
 		});
 
-		test("updater re-evaluates against committed base after rollback", async () => {
+		test("failed mutation does not affect unrelated update", async () => {
 			type CountTask = {
 				id: string;
 				title: string;
@@ -903,6 +960,39 @@ describe("createStore", () => {
 
 			expect(insertErr).toBeInstanceOf(AbortError);
 			expect(updateErr).toBe(insertErr);
+		});
+
+		test("batch touching a failed record is rejected as a whole", async () => {
+			const store = createTestStore(
+				{
+					tasks: collection({ getId: (t: Task) => t.id }),
+				},
+				async (ctx) => {
+					await Promise.resolve();
+					if (
+						ctx.event.mutations.some(
+							(mutation) => mutation.op === "insert" && mutation.id === "A",
+						)
+					)
+						ctx.abort("upstream");
+				},
+			);
+
+			const pInsert = store.tasks.insert(makeTask("A"));
+			const pBatch = store.batch((tx) => {
+				tx.tasks.update("A" as string, { status: "done" });
+				tx.tasks.insert(makeTask("B"));
+			});
+
+			const [insertResult, batchResult] = await Promise.allSettled([
+				pInsert,
+				pBatch,
+			]);
+
+			expect(insertResult.status).toBe("rejected");
+			expect(batchResult.status).toBe("rejected");
+			expect(store.tasks.data.has("A")).toBe(false);
+			expect(store.tasks.data.has("B")).toBe(false);
 		});
 	});
 

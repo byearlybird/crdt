@@ -55,13 +55,13 @@ export function buildUpdateIntent(opts: BuildUpdateOptions): IntentBuildResult {
 	const { collectionName, state, existingRecord, id, delta } = opts;
 
 	const merged = mergeDelta(existingRecord, delta);
-	if (state.schema) parseWithSchema(state.schema, merged);
+	const parsed = state.schema ? parseWithSchema(state.schema, merged) : merged;
 
 	const optimisticEvent: StoreSingleMutateEvent = {
 		collection: collectionName,
 		op: "update",
 		id,
-		record: merged,
+		record: parsed,
 		previous: existingRecord,
 	};
 
@@ -69,7 +69,7 @@ export function buildUpdateIntent(opts: BuildUpdateOptions): IntentBuildResult {
 		collection: collectionName,
 		op: "update",
 		id,
-		data: delta,
+		data: parsed,
 	};
 
 	return { op, optimisticEvent };

@@ -1,9 +1,9 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { AbortError, DisposedError } from "./errors.ts";
-import { mergeDelta, mustGet } from "./helpers.ts";
+import { mustGet } from "./helpers.ts";
 import type {
-	StorePersister,
 	StoreMutateEvent,
+	StorePersister,
 	StoreSingleMutateEvent,
 	StoreSubscribeEvent,
 	StoreSubscribeOptions,
@@ -67,13 +67,12 @@ function applySingleOp(
 		case "update": {
 			const existing = target.get(op.id);
 			if (existing === undefined) return null;
-			const merged = mergeDelta(existing, op.data);
-			target.set(op.id, merged);
+			target.set(op.id, op.data);
 			return {
 				collection: op.collection,
 				op: "update",
 				id: op.id,
-				record: merged,
+				record: op.data,
 				previous: existing,
 			};
 		}
@@ -193,8 +192,8 @@ export function createMutationRuntime(
 					col.committed.set(op.id, op.data);
 					break;
 				case "update": {
-					const existing = mustGet(col.committed, op.id);
-					col.committed.set(op.id, mergeDelta(existing, op.data));
+					mustGet(col.committed, op.id);
+					col.committed.set(op.id, op.data);
 					break;
 				}
 				case "remove":
@@ -204,23 +203,32 @@ export function createMutationRuntime(
 		}
 	}
 
-	function rebaseAndCascade(): PendingIntent[] {
+	function getTouchedRecordKeys(intent: RuntimeIntent): Set<string> {
+		return new Set(intent.ops.map((op) => `${op.collection}\u0000${op.id}`));
+	}
+
+	function cascadeDependentIntents(
+		failedIntent: RuntimeIntent,
+	): PendingIntent[] {
+		const touchedKeys = getTouchedRecordKeys(failedIntent);
 		const cascaded: PendingIntent[] = [];
-		const viewMaps = new Map<string, Map<string, unknown>>();
-		for (const [name, col] of collections) {
-			viewMaps.set(name, new Map(col.committed));
-		}
-		let index = 0;
-		while (index < pending.length) {
+
+		for (let index = 0; index < pending.length; ) {
 			const intent = pending[index];
 			if (!intent) break;
-			if (applyIntentToViews(viewMaps, intent.ops)) {
+
+			const touchesFailedRecord = intent.ops.some((op) =>
+				touchedKeys.has(`${op.collection}\u0000${op.id}`),
+			);
+			if (!touchesFailedRecord) {
 				index++;
-			} else {
-				cascaded.push(intent);
-				pending.splice(index, 1);
+				continue;
 			}
+
+			cascaded.push(intent);
+			pending.splice(index, 1);
 		}
+
 		return cascaded;
 	}
 
@@ -254,7 +262,7 @@ export function createMutationRuntime(
 				intent.resolve();
 			} catch (error) {
 				pending.shift();
-				const cascaded = rebaseAndCascade();
+				const cascaded = cascadeDependentIntents(intent);
 				invalidateCache();
 
 				notify({

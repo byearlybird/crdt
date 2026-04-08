@@ -3,12 +3,12 @@ import {
 	buildRemoveIntent,
 	buildUpdateIntent,
 } from "./createIntent.ts";
-import {
-	type CollectionState,
-	type RuntimeIntent,
-	type StoreOp,
+import type {
+	CollectionState,
+	RuntimeIntent,
+	StoreOp,
 } from "./createMutationRuntime.ts";
-import { mergeDelta, mustGet } from "./helpers.ts";
+import { mustGet } from "./helpers.ts";
 import type {
 	CollectionsConfig,
 	StoreSingleMutateEvent,
@@ -55,7 +55,6 @@ export function createBatchIntent<C extends CollectionsConfig>(
 					throw new Error(`Record with ID "${id}" does not exist`);
 				}
 
-				const merged = mergeDelta(existing, delta);
 				const { op, optimisticEvent } = buildUpdateIntent({
 					collectionName: name,
 					state: col,
@@ -64,7 +63,7 @@ export function createBatchIntent<C extends CollectionsConfig>(
 					delta,
 				});
 
-				view.set(id, merged);
+				view.set(id, optimisticEvent.record);
 				ops.push(op);
 				optimisticMutations.push(optimisticEvent);
 			},
