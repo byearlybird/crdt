@@ -106,12 +106,9 @@ export type StoreSingleMutateEvent =
 			readonly previous: unknown;
 	  };
 
-export type StoreMutateEvent =
-	| StoreSingleMutateEvent
-	| {
-			readonly op: "batch";
-			readonly mutations: ReadonlyArray<StoreSingleMutateEvent>;
-	  };
+export type StoreMutateEvent = {
+	readonly mutations: ReadonlyArray<StoreSingleMutateEvent>;
+};
 
 export type StoreSubscribeEvent =
 	| { readonly type: "optimistic"; readonly event: StoreMutateEvent }

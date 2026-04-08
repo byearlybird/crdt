@@ -82,7 +82,7 @@ function createInsertIntent(opts: InsertIntentOptions): RuntimeIntent {
 		throw new Error(`Record with ID "${op.id}" already exists`);
 	}
 
-	return { kind: "single", ops: [op], optimisticEvent };
+	return { ops: [op], optimisticEvent: { mutations: [optimisticEvent] } };
 }
 
 type UpdateIntentOptions = {
@@ -109,7 +109,7 @@ function createUpdateIntent(opts: UpdateIntentOptions): RuntimeIntent {
 		delta,
 	});
 
-	return { kind: "single", ops: [op], optimisticEvent };
+	return { ops: [op], optimisticEvent: { mutations: [optimisticEvent] } };
 }
 
 type RemoveIntentOptions = {
@@ -132,7 +132,7 @@ function createRemoveIntent(opts: RemoveIntentOptions): RuntimeIntent {
 		id,
 	});
 
-	return { kind: "single", ops: [op], optimisticEvent };
+	return { ops: [op], optimisticEvent: { mutations: [optimisticEvent] } };
 }
 
 function createCollectionHandle<T, Id extends string, TInput = T>(

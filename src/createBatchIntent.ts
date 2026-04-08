@@ -96,10 +96,8 @@ export function createBatchIntent<C extends CollectionsConfig>(
 	}
 
 	return {
-		kind: "batch",
 		ops,
 		optimisticEvent: {
-			op: "batch",
 			mutations: optimisticMutations,
 		},
 	};

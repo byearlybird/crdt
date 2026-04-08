@@ -393,21 +393,29 @@ describe("createStore", () => {
 			expect(events[0]).toEqual({
 				type: "optimistic",
 				event: {
-					collection: "tasks",
-					op: "insert",
-					id: "1",
-					record: task,
-					previous: null,
+					mutations: [
+						{
+							collection: "tasks",
+							op: "insert",
+							id: "1",
+							record: task,
+							previous: null,
+						},
+					],
 				},
 			});
 			expect(events[1]).toEqual({
 				type: "commit",
 				event: {
-					collection: "tasks",
-					op: "insert",
-					id: "1",
-					record: task,
-					previous: null,
+					mutations: [
+						{
+							collection: "tasks",
+							op: "insert",
+							id: "1",
+							record: task,
+							previous: null,
+						},
+					],
 				},
 			});
 		});
@@ -424,12 +432,8 @@ describe("createStore", () => {
 			await store.notes.insert(makeNote("n1"));
 
 			const commits = events.filter((e) => e.type === "commit");
-			expect(
-				commits[0]?.event.op !== "batch" && commits[0]?.event.collection,
-			).toBe("tasks");
-			expect(
-				commits[1]?.event.op !== "batch" && commits[1]?.event.collection,
-			).toBe("notes");
+			expect(commits[0]?.event.mutations[0]?.collection).toBe("tasks");
+			expect(commits[1]?.event.mutations[0]?.collection).toBe("notes");
 		});
 
 		test("update fires with correct record and previous", async () => {
@@ -445,11 +449,15 @@ describe("createStore", () => {
 			expect(events[1]).toEqual({
 				type: "commit",
 				event: {
-					collection: "tasks",
-					op: "update",
-					id: "1",
-					record: { ...original, status: "done" },
-					previous: original,
+					mutations: [
+						{
+							collection: "tasks",
+							op: "update",
+							id: "1",
+							record: { ...original, status: "done" },
+							previous: original,
+						},
+					],
 				},
 			});
 		});
@@ -467,11 +475,15 @@ describe("createStore", () => {
 			expect(events[1]).toEqual({
 				type: "commit",
 				event: {
-					collection: "tasks",
-					op: "remove",
-					id: "1",
-					record: null,
-					previous: original,
+					mutations: [
+						{
+							collection: "tasks",
+							op: "remove",
+							id: "1",
+							record: null,
+							previous: original,
+						},
+					],
 				},
 			});
 		});
@@ -584,7 +596,7 @@ describe("createStore", () => {
 					tasks: collection({ getId: (t: Task) => t.id }),
 				},
 				(ctx) => {
-					seen.push(ctx.event.op);
+					seen.push(ctx.event.mutations[0]?.op ?? "missing");
 				},
 			);
 
@@ -600,7 +612,8 @@ describe("createStore", () => {
 					notes: collection({ getId: (n: Note) => n.id }),
 				},
 				(ctx) => {
-					if (ctx.event.op !== "batch") collections.push(ctx.event.collection);
+					const mutation = ctx.event.mutations[0];
+					if (mutation) collections.push(mutation.collection);
 				},
 			);
 
@@ -691,7 +704,7 @@ describe("createStore", () => {
 					tasks: collection({ getId: (t: Task) => t.id }),
 				},
 				async (ctx) => {
-					const id = ctx.event.op !== "batch" ? ctx.event.id : "other";
+					const id = ctx.event.mutations[0]?.id ?? "other";
 					order.push(`start:${id}`);
 					if (id === "1") await firstGate;
 					if (id === "2") await secondGate;
@@ -727,7 +740,7 @@ describe("createStore", () => {
 					notes: collection({ getId: (n: Note) => n.id }),
 				},
 				async (ctx) => {
-					const col = ctx.event.op !== "batch" ? ctx.event.collection : "batch";
+					const col = ctx.event.mutations[0]?.collection ?? "unknown";
 					if (col === "tasks") await gate;
 					order.push(col);
 				},
@@ -753,7 +766,11 @@ describe("createStore", () => {
 				},
 				async (ctx) => {
 					await Promise.resolve();
-					if (ctx.event.op === "insert" && ctx.event.id === "A") {
+					if (
+						ctx.event.mutations.some(
+							(mutation) => mutation.op === "insert" && mutation.id === "A",
+						)
+					) {
 						ctx.abort("fail A");
 					}
 				},
@@ -794,7 +811,11 @@ describe("createStore", () => {
 				},
 				async (ctx) => {
 					await Promise.resolve();
-					if (ctx.event.op === "insert" && ctx.event.id === "A")
+					if (
+						ctx.event.mutations.some(
+							(mutation) => mutation.op === "insert" && mutation.id === "A",
+						)
+					)
 						ctx.abort("fail A");
 				},
 			);
@@ -826,7 +847,11 @@ describe("createStore", () => {
 				},
 				async (ctx) => {
 					await Promise.resolve();
-					if (ctx.event.op === "insert" && ctx.event.id === "A")
+					if (
+						ctx.event.mutations.some(
+							(mutation) => mutation.op === "insert" && mutation.id === "A",
+						)
+					)
 						ctx.abort("fail A");
 				},
 			);
@@ -851,7 +876,11 @@ describe("createStore", () => {
 				},
 				async (ctx) => {
 					await Promise.resolve();
-					if (ctx.event.op === "insert" && ctx.event.id === "A")
+					if (
+						ctx.event.mutations.some(
+							(mutation) => mutation.op === "insert" && mutation.id === "A",
+						)
+					)
 						ctx.abort("upstream");
 				},
 			);
@@ -942,7 +971,7 @@ describe("createStore", () => {
 			expect(store.notes.data.has("n1")).toBe(false);
 		});
 
-		test("persister receives single batch event with all mutations", async () => {
+		test("persister receives single transaction event with all mutations", async () => {
 			const events: StoreMutateEvent[] = [];
 			const store = createTestStore(
 				{
@@ -960,12 +989,9 @@ describe("createStore", () => {
 			});
 
 			expect(events).toHaveLength(1);
-			expect(events[0]?.op).toBe("batch");
-			if (events[0]?.op === "batch") {
-				expect(events[0].mutations).toHaveLength(2);
-				expect(events[0].mutations[0]?.collection).toBe("tasks");
-				expect(events[0].mutations[1]?.collection).toBe("notes");
-			}
+			expect(events[0]?.mutations).toHaveLength(2);
+			expect(events[0]?.mutations[0]?.collection).toBe("tasks");
+			expect(events[0]?.mutations[1]?.collection).toBe("notes");
 		});
 
 		test("subscriber receives optimistic immediately, commit after persister", async () => {
@@ -991,7 +1017,7 @@ describe("createStore", () => {
 
 			expect(events).toHaveLength(1);
 			expect(events[0]?.type).toBe("optimistic");
-			expect(events[0]?.event.op).toBe("batch");
+			expect(events[0]?.event.mutations).toHaveLength(2);
 			expect(store.tasks.data.size).toBe(2);
 
 			resolveGate();
@@ -1085,7 +1111,7 @@ describe("createStore", () => {
 					tasks: collection({ getId: (t: Task) => t.id }),
 				},
 				async (ctx) => {
-					order.push(ctx.event.op);
+					order.push(ctx.event.mutations.length === 1 ? "single" : "batch");
 					await Promise.resolve();
 				},
 			);
@@ -1099,7 +1125,7 @@ describe("createStore", () => {
 
 			await Promise.all([p1, pBatch, p3]);
 
-			expect(order).toEqual(["insert", "batch", "insert"]);
+			expect(order).toEqual(["single", "batch", "single"]);
 			expect(store.tasks.data.size).toBe(4);
 		});
 
@@ -1110,7 +1136,12 @@ describe("createStore", () => {
 				},
 				async (ctx) => {
 					await Promise.resolve();
-					if (ctx.event.op === "batch") throw new Error("batch fail");
+					if (
+						ctx.event.mutations.some(
+							(mutation) => mutation.op === "insert" && mutation.id === "A",
+						)
+					)
+						throw new Error("batch fail");
 				},
 			);
 

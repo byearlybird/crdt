@@ -23,7 +23,6 @@ export type CollectionState = {
 };
 
 export type RuntimeIntent = {
-	kind: "single" | "batch";
 	ops: StoreOp[];
 	optimisticEvent: StoreMutateEvent;
 };
@@ -171,16 +170,6 @@ export function createMutationRuntime(
 	}
 
 	function resolveEvent(intent: PendingIntent): StoreMutateEvent {
-		if (intent.kind === "single" && intent.ops.length === 1) {
-			const op = intent.ops[0];
-			if (!op) throw new Error("Invariant: empty ops in resolveEvent");
-			const col = mustGet(collections, op.collection);
-			const scratch = new Map(col.committed);
-			const event = applySingleOp(scratch, op);
-			if (!event) throw new Error("Invariant: op failed during resolveEvent");
-			return event;
-		}
-
 		const scratchMaps = new Map<string, Map<string, unknown>>();
 		const mutations: StoreSingleMutateEvent[] = [];
 		for (const op of intent.ops) {
@@ -190,11 +179,10 @@ export function createMutationRuntime(
 			}
 			const scratch = mustGet(scratchMaps, op.collection);
 			const event = applySingleOp(scratch, op);
-			if (!event)
-				throw new Error("Invariant: batch op failed during resolveEvent");
+			if (!event) throw new Error("Invariant: op failed during resolveEvent");
 			mutations.push(event);
 		}
-		return { op: "batch", mutations };
+		return { mutations };
 	}
 
 	function applyIntentToCommitted(intent: PendingIntent): void {
