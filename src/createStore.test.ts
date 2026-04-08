@@ -451,32 +451,28 @@ describe("createStore", () => {
 
 			expect(events).toHaveLength(2);
 			expect(events[0]).toEqual({
-				type: "optimistic",
-				event: {
-					mutations: [
-						{
-							collection: "tasks",
-							op: "insert",
-							id: "1",
-							record: task,
-							previous: null,
-						},
-					],
-				},
+				phase: "optimistic",
+				mutations: [
+					{
+						collection: "tasks",
+						op: "insert",
+						id: "1",
+						record: task,
+						previous: null,
+					},
+				],
 			});
 			expect(events[1]).toEqual({
-				type: "commit",
-				event: {
-					mutations: [
-						{
-							collection: "tasks",
-							op: "insert",
-							id: "1",
-							record: task,
-							previous: null,
-						},
-					],
-				},
+				phase: "commit",
+				mutations: [
+					{
+						collection: "tasks",
+						op: "insert",
+						id: "1",
+						record: task,
+						previous: null,
+					},
+				],
 			});
 		});
 
@@ -491,9 +487,9 @@ describe("createStore", () => {
 			await store.tasks.insert(makeTask("1"));
 			await store.notes.insert(makeNote("n1"));
 
-			const commits = events.filter((e) => e.type === "commit");
-			expect(commits[0]?.event.mutations[0]?.collection).toBe("tasks");
-			expect(commits[1]?.event.mutations[0]?.collection).toBe("notes");
+			const commits = events.filter((e) => e.phase === "commit");
+			expect(commits[0]?.mutations[0]?.collection).toBe("tasks");
+			expect(commits[1]?.mutations[0]?.collection).toBe("notes");
 		});
 
 		test("update fires with correct record and previous", async () => {
@@ -507,18 +503,16 @@ describe("createStore", () => {
 			await store.tasks.update("1", { status: "done" });
 
 			expect(events[1]).toEqual({
-				type: "commit",
-				event: {
-					mutations: [
-						{
-							collection: "tasks",
-							op: "update",
-							id: "1",
-							record: { ...original, status: "done" },
-							previous: original,
-						},
-					],
-				},
+				phase: "commit",
+				mutations: [
+					{
+						collection: "tasks",
+						op: "update",
+						id: "1",
+						record: { ...original, status: "done" },
+						previous: original,
+					},
+				],
 			});
 		});
 
@@ -533,18 +527,16 @@ describe("createStore", () => {
 			await store.tasks.remove("1");
 
 			expect(events[1]).toEqual({
-				type: "commit",
-				event: {
-					mutations: [
-						{
-							collection: "tasks",
-							op: "remove",
-							id: "1",
-							record: null,
-							previous: original,
-						},
-					],
-				},
+				phase: "commit",
+				mutations: [
+					{
+						collection: "tasks",
+						op: "remove",
+						id: "1",
+						record: null,
+						previous: original,
+					},
+				],
 			});
 		});
 
@@ -599,8 +591,8 @@ describe("createStore", () => {
 
 			expect(errors).toHaveLength(2);
 			expect((errors[0]?.error as Error).message).toBe("bad subscriber");
-			expect(errors[0]?.event.type).toBe("optimistic");
-			expect(errors[1]?.event.type).toBe("commit");
+			expect(errors[0]?.event.phase).toBe("optimistic");
+			expect(errors[1]?.event.phase).toBe("commit");
 		});
 
 		test("multiple subscribers all notified", async () => {
@@ -638,13 +630,13 @@ describe("createStore", () => {
 			const promise = store.tasks.insert(makeTask("1"));
 
 			expect(events.length).toBe(1);
-			expect(events[0]?.type).toBe("optimistic");
+			expect(events[0]?.phase).toBe("optimistic");
 
 			resolveGate();
 			await promise;
 
 			expect(events.length).toBe(2);
-			expect(events[1]?.type).toBe("commit");
+			expect(events[1]?.phase).toBe("commit");
 		});
 	});
 
@@ -722,12 +714,12 @@ describe("createStore", () => {
 			);
 			expect(store.tasks.data.has("1")).toBe(false);
 
-			const rollback = events.find((e) => e.type === "rollback");
+			const rollback = events.find((e) => e.phase === "rollback");
 			expect(rollback).toBeDefined();
-			expect(rollback?.type === "rollback" && rollback?.reason).toBeInstanceOf(
+			expect(rollback?.phase === "rollback" && rollback?.reason).toBeInstanceOf(
 				AbortError,
 			);
-			if (rollback?.type === "rollback") {
+			if (rollback?.phase === "rollback") {
 				expect((rollback.reason as AbortError).reason).toBe("denied");
 			}
 		});
@@ -931,7 +923,7 @@ describe("createStore", () => {
 			expect(rUpdate.status).toBe("rejected");
 			expect(store.tasks.data.has("A")).toBe(false);
 
-			const rollbacks = events.filter((e) => e.type === "rollback");
+			const rollbacks = events.filter((e) => e.phase === "rollback");
 			expect(rollbacks.length).toBe(2);
 		});
 
@@ -1104,15 +1096,15 @@ describe("createStore", () => {
 			});
 
 			expect(events).toHaveLength(1);
-			expect(events[0]?.type).toBe("optimistic");
-			expect(events[0]?.event.mutations).toHaveLength(2);
+			expect(events[0]?.phase).toBe("optimistic");
+			expect(events[0]?.mutations).toHaveLength(2);
 			expect(store.tasks.data.size).toBe(2);
 
 			resolveGate();
 			await promise;
 
 			expect(events).toHaveLength(2);
-			expect(events[1]?.type).toBe("commit");
+			expect(events[1]?.phase).toBe("commit");
 		});
 
 		test("tx.insert then tx.update on same ID", async () => {

@@ -258,7 +258,7 @@ export function createMutationRuntime(
 				pending.shift();
 				applyIntentToCommitted(intent);
 				invalidateCache();
-				notify({ type: "commit", event: commitEvent });
+				notify({ phase: "commit", mutations: commitEvent.mutations });
 				intent.resolve();
 			} catch (error) {
 				pending.shift();
@@ -266,16 +266,16 @@ export function createMutationRuntime(
 				invalidateCache();
 
 				notify({
-					type: "rollback",
-					event: intent.optimisticEvent,
+					phase: "rollback",
+					mutations: intent.optimisticEvent.mutations,
 					reason: error,
 				});
 				intent.reject(error);
 
 				for (const cascadedIntent of cascaded) {
 					notify({
-						type: "rollback",
-						event: cascadedIntent.optimisticEvent,
+						phase: "rollback",
+						mutations: cascadedIntent.optimisticEvent.mutations,
 						reason: error,
 					});
 					cascadedIntent.reject(error);
@@ -289,7 +289,10 @@ export function createMutationRuntime(
 		const { promise, resolve, reject } = Promise.withResolvers<void>();
 		pending.push({ ...intent, resolve, reject });
 		invalidateCache();
-		notify({ type: "optimistic", event: intent.optimisticEvent });
+		notify({
+			phase: "optimistic",
+			mutations: intent.optimisticEvent.mutations,
+		});
 		drainQueue();
 		return promise;
 	}

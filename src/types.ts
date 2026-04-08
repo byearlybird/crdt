@@ -90,11 +90,17 @@ export type StoreMutateEvent = {
 };
 
 export type StoreSubscribeEvent =
-	| { readonly type: "optimistic"; readonly event: StoreMutateEvent }
-	| { readonly type: "commit"; readonly event: StoreMutateEvent }
 	| {
-			readonly type: "rollback";
-			readonly event: StoreMutateEvent;
+			readonly phase: "optimistic";
+			readonly mutations: ReadonlyArray<StoreSingleMutateEvent>;
+	  }
+	| {
+			readonly phase: "commit";
+			readonly mutations: ReadonlyArray<StoreSingleMutateEvent>;
+	  }
+	| {
+			readonly phase: "rollback";
+			readonly mutations: ReadonlyArray<StoreSingleMutateEvent>;
 			readonly reason: unknown;
 	  };
 
