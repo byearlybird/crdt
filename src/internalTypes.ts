@@ -1,10 +1,23 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import type {
+	CollectionHandle,
+	CollectionsConfig,
+	InferInput,
+	InferRecord,
 	StoreEvent,
 	StoreRecord,
 	StoreSubscribeEvent,
 	StoreSubscribeOptions,
 } from "./types.ts";
+
+export type CollectionName<C extends CollectionsConfig> = Extract<
+	keyof C,
+	string
+>;
+
+export type CollectionHandles<C extends CollectionsConfig> = {
+	[K in keyof C]: CollectionHandle<InferRecord<C[K]>, InferInput<C[K]>>;
+};
 
 export type Mutation = {
 	collection: string;
