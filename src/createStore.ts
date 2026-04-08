@@ -1,11 +1,9 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
-import { createBatchIntent } from "./createBatchIntent.ts";
-import {
-	type CollectionState,
-	createMutationRuntime,
-	type MutationRuntime,
-} from "./createMutationRuntime.ts";
+import { buildBatch } from "./buildBatch.ts";
+import { type CollectionState, type MutationRuntime } from "./internalTypes.ts";
+import { createMutationRuntime } from "./createMutationRuntime.ts";
 import type {
+	StoreBatch,
 	CollectionConfig,
 	CollectionHandle,
 	CollectionsConfig,
@@ -13,14 +11,13 @@ import type {
 	StoreConfig,
 	StoreRecord,
 	StoreSchema,
-	StoreTransaction,
 } from "./types.ts";
 
 export function collection<S extends StoreSchema>(config: {
 	schema: S;
 	initial?: StandardSchemaV1.InferOutput<S>[];
 }): CollectionConfig<S> {
-	return config as CollectionConfig<S>;
+	return config;
 }
 
 function createCollections(
@@ -42,23 +39,23 @@ function createCollections(
 	return collections;
 }
 
-function createEnqueueTransaction<C extends CollectionsConfig>(
+function createEnqueueBatch<C extends CollectionsConfig>(
 	runtime: MutationRuntime,
 	collections: ReadonlyMap<string, CollectionState>,
-): (transaction: (tx: StoreTransaction<C>) => void) => Promise<void> {
-	return (transaction) => {
+): (runBatch: (batch: StoreBatch<C>) => void) => Promise<void> {
+	return (runBatch) => {
 		try {
 			runtime.assertNotDisposed();
 
-			const intent = createBatchIntent<C>(
+			const queuedBatch = buildBatch<C>(
 				collections,
 				runtime.getCollectionData,
-				transaction,
+				runBatch,
 			);
-			if (!intent) {
+			if (!queuedBatch) {
 				return Promise.resolve();
 			}
-			return runtime.enqueue(intent);
+			return runtime.enqueue(queuedBatch);
 		} catch (error) {
 			return Promise.reject(error);
 		}
@@ -68,8 +65,8 @@ function createEnqueueTransaction<C extends CollectionsConfig>(
 function createCollectionHandle<T extends StoreRecord, TInput = T>(
 	name: string,
 	runtime: MutationRuntime,
-	enqueueTransaction: (
-		transaction: (tx: Record<string, unknown>) => void,
+	enqueueBatch: (
+		runBatch: (batch: Record<string, unknown>) => void,
 	) => Promise<void>,
 ): CollectionHandle<T, TInput> {
 	return {
@@ -81,8 +78,8 @@ function createCollectionHandle<T extends StoreRecord, TInput = T>(
 		},
 
 		insert(record: TInput): Promise<void> {
-			return enqueueTransaction((tx) => {
-				(tx[name] as { insert(record: TInput): void }).insert(record);
+			return enqueueBatch((batch) => {
+				(batch[name] as { insert(record: TInput): void }).insert(record);
 			});
 		},
 
@@ -90,9 +87,9 @@ function createCollectionHandle<T extends StoreRecord, TInput = T>(
 			id: string,
 			delta: Partial<Omit<T, "id">> | ((prev: T) => T),
 		): Promise<void> {
-			return enqueueTransaction((tx) => {
+			return enqueueBatch((batch) => {
 				(
-					tx[name] as {
+					batch[name] as {
 						update(
 							id: string,
 							delta: Partial<Omit<T, "id">> | ((prev: T) => T),
@@ -103,8 +100,8 @@ function createCollectionHandle<T extends StoreRecord, TInput = T>(
 		},
 
 		remove(id: string): Promise<void> {
-			return enqueueTransaction((tx) => {
-				(tx[name] as { remove(id: string): void }).remove(id);
+			return enqueueBatch((batch) => {
+				(batch[name] as { remove(id: string): void }).remove(id);
 			});
 		},
 
@@ -119,18 +116,18 @@ export function createStore<C extends CollectionsConfig>(
 ): Store<C> {
 	const collections = createCollections(config.collections);
 	const runtime = createMutationRuntime(collections, config.persister);
-	const enqueueTransaction = createEnqueueTransaction<C>(runtime, collections);
+	const enqueueBatch = createEnqueueBatch<C>(runtime, collections);
 
 	return {
 		...Object.fromEntries(
 			Array.from(collections, ([name]) => [
 				name,
-				createCollectionHandle(name, runtime, enqueueTransaction),
+				createCollectionHandle(name, runtime, enqueueBatch),
 			]),
 		),
 
-		batch(transaction: (tx: StoreTransaction<C>) => void): Promise<void> {
-			return enqueueTransaction(transaction);
+		batch(runBatch: (batch: StoreBatch<C>) => void): Promise<void> {
+			return enqueueBatch(runBatch);
 		},
 
 		subscribe: runtime.subscribe,

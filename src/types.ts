@@ -4,8 +4,6 @@ export type { StandardSchemaV1 };
 
 // --- Collection config ---
 
-declare const _collectionBrand: unique symbol;
-
 export type StoreRecord = {
 	readonly id: string;
 };
@@ -13,7 +11,6 @@ export type StoreRecord = {
 export type StoreSchema = StandardSchemaV1<unknown, StoreRecord>;
 
 export type CollectionConfig<S extends StoreSchema = StoreSchema> = {
-	readonly [_collectionBrand]: true;
 	readonly schema: S;
 	readonly initial?: StandardSchemaV1.InferOutput<S>[];
 };
@@ -48,21 +45,21 @@ export type CollectionHandle<T extends StoreRecord, TInput = T> = {
 	snapshot(): T[];
 };
 
-// --- Transaction ---
+// --- Batch ---
 
-export type CollectionTransaction<T extends StoreRecord, TInput = T> = {
+export type CollectionBatch<T extends StoreRecord, TInput = T> = {
 	insert(record: TInput): void;
 	update(id: string, delta: Partial<Omit<T, "id">> | ((prev: T) => T)): void;
 	remove(id: string): void;
 };
 
-export type StoreTransaction<C extends CollectionsConfig> = {
-	[K in keyof C]: CollectionTransaction<InferRecord<C[K]>, InferInput<C[K]>>;
+export type StoreBatch<C extends CollectionsConfig> = {
+	[K in keyof C]: CollectionBatch<InferRecord<C[K]>, InferInput<C[K]>>;
 };
 
 // --- Events ---
 
-export type StoreSingleMutateEvent =
+export type StoreMutation =
 	| {
 			readonly collection: string;
 			readonly op: "insert";
@@ -85,22 +82,22 @@ export type StoreSingleMutateEvent =
 			readonly previous: unknown;
 	  };
 
-export type StoreMutateEvent = {
-	readonly mutations: ReadonlyArray<StoreSingleMutateEvent>;
+export type StoreEvent = {
+	readonly mutations: ReadonlyArray<StoreMutation>;
 };
 
 export type StoreSubscribeEvent =
 	| {
 			readonly phase: "optimistic";
-			readonly mutations: ReadonlyArray<StoreSingleMutateEvent>;
+			readonly mutations: ReadonlyArray<StoreMutation>;
 	  }
 	| {
 			readonly phase: "commit";
-			readonly mutations: ReadonlyArray<StoreSingleMutateEvent>;
+			readonly mutations: ReadonlyArray<StoreMutation>;
 	  }
 	| {
 			readonly phase: "rollback";
-			readonly mutations: ReadonlyArray<StoreSingleMutateEvent>;
+			readonly mutations: ReadonlyArray<StoreMutation>;
 			readonly reason: unknown;
 	  };
 
@@ -111,7 +108,7 @@ export type StoreSubscribeOptions = {
 // --- Persister ---
 
 export type StorePersistContext = {
-	readonly event: StoreMutateEvent;
+	readonly event: StoreEvent;
 	readonly abort: (reason?: string) => void;
 };
 
@@ -122,7 +119,7 @@ export type StorePersister = (ctx: StorePersistContext) => void | Promise<void>;
 export type Store<C extends CollectionsConfig> = {
 	[K in keyof C]: CollectionHandle<InferRecord<C[K]>, InferInput<C[K]>>;
 } & {
-	batch(transaction: (tx: StoreTransaction<C>) => void): Promise<void>;
+	batch(runBatch: (batch: StoreBatch<C>) => void): Promise<void>;
 	subscribe(
 		callback: (event: StoreSubscribeEvent) => void,
 		options?: StoreSubscribeOptions,

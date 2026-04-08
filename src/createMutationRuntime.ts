@@ -1,33 +1,27 @@
-import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { AbortError, DisposedError } from "./errors.ts";
-import { mustGet } from "./helpers.ts";
 import type {
-	StoreRecord,
-	StoreMutateEvent,
+	Batch,
+	CollectionState,
+	Mutation,
+	MutationRuntime,
+} from "./internalTypes.ts";
+import type {
+	StoreEvent,
+	StoreMutation,
 	StorePersister,
-	StoreSingleMutateEvent,
 	StoreSubscribeEvent,
 	StoreSubscribeOptions,
 } from "./types.ts";
 
-export type StoreOp = {
-	collection: string;
-	op: "insert" | "update" | "remove";
-	id: string;
-	data?: unknown;
-};
+function mustGet<K, V>(map: ReadonlyMap<K, V>, key: K): V {
+	const value = map.get(key);
+	if (value === undefined) {
+		throw new Error(`Invariant: missing key ${String(key)}`);
+	}
+	return value;
+}
 
-export type CollectionState = {
-	committed: Map<string, unknown>;
-	schema: StandardSchemaV1<unknown, StoreRecord>;
-};
-
-export type RuntimeIntent = {
-	ops: StoreOp[];
-	optimisticEvent: StoreMutateEvent;
-};
-
-type PendingIntent = RuntimeIntent & {
+type PendingBatch = Batch & {
 	resolve: () => void;
 	reject: (reason: unknown) => void;
 };
@@ -36,54 +30,42 @@ type Subscriber = {
 	readonly callback: (event: StoreSubscribeEvent) => void;
 	readonly onError?: StoreSubscribeOptions["onError"];
 };
-
-export type MutationRuntime = {
-	getCollectionData(name: string): ReadonlyMap<string, unknown>;
-	enqueue(intent: RuntimeIntent): Promise<void>;
-	subscribe(
-		callback: (event: StoreSubscribeEvent) => void,
-		options?: StoreSubscribeOptions,
-	): () => void;
-	dispose(): void;
-	assertNotDisposed(): void;
-};
-
-function applySingleOp(
+function applySingleMutation(
 	target: Map<string, unknown>,
-	op: StoreOp,
-): StoreSingleMutateEvent | null {
-	switch (op.op) {
+	mutation: Mutation,
+): StoreMutation | null {
+	switch (mutation.op) {
 		case "insert": {
-			if (target.has(op.id)) return null;
-			target.set(op.id, op.data);
+			if (target.has(mutation.id)) return null;
+			target.set(mutation.id, mutation.data);
 			return {
-				collection: op.collection,
+				collection: mutation.collection,
 				op: "insert",
-				id: op.id,
-				record: op.data,
+				id: mutation.id,
+				record: mutation.data,
 				previous: null,
 			};
 		}
 		case "update": {
-			const existing = target.get(op.id);
+			const existing = target.get(mutation.id);
 			if (existing === undefined) return null;
-			target.set(op.id, op.data);
+			target.set(mutation.id, mutation.data);
 			return {
-				collection: op.collection,
+				collection: mutation.collection,
 				op: "update",
-				id: op.id,
-				record: op.data,
+				id: mutation.id,
+				record: mutation.data,
 				previous: existing,
 			};
 		}
 		case "remove": {
-			const existing = target.get(op.id);
+			const existing = target.get(mutation.id);
 			if (existing === undefined) return null;
-			target.delete(op.id);
+			target.delete(mutation.id);
 			return {
-				collection: op.collection,
+				collection: mutation.collection,
 				op: "remove",
-				id: op.id,
+				id: mutation.id,
 				record: null,
 				previous: existing,
 			};
@@ -91,28 +73,22 @@ function applySingleOp(
 	}
 }
 
-function applyIntentToViews(
+function applyBatchToViews(
 	viewMaps: Map<string, Map<string, unknown>>,
-	ops: StoreOp[],
+	mutations: Mutation[],
 ): boolean {
-	if (ops.length === 1) {
-		const op = ops[0];
-		if (!op) return false;
-		const view = viewMaps.get(op.collection);
-		if (!view) return false;
-		return applySingleOp(view, op) !== null;
-	}
-
-	const affected = [...new Set(ops.map((op) => op.collection))];
+	const affected = [
+		...new Set(mutations.map((mutation) => mutation.collection)),
+	];
 	const scratch = new Map<string, Map<string, unknown>>();
 	for (const name of affected) {
 		const view = viewMaps.get(name);
 		if (!view) return false;
 		scratch.set(name, new Map(view));
 	}
-	for (const op of ops) {
-		const target = mustGet(scratch, op.collection);
-		if (!applySingleOp(target, op)) return false;
+	for (const mutation of mutations) {
+		const target = mustGet(scratch, mutation.collection);
+		if (!applySingleMutation(target, mutation)) return false;
 	}
 	for (const [key, value] of scratch) {
 		const view = mustGet(viewMaps, key);
@@ -126,7 +102,7 @@ export function createMutationRuntime(
 	collections: ReadonlyMap<string, CollectionState>,
 	persister?: StorePersister,
 ): MutationRuntime {
-	const pending: PendingIntent[] = [];
+	const pending: PendingBatch[] = [];
 	const subscribers = new Set<Subscriber>();
 	const cachedData = new Map<string, ReadonlyMap<string, unknown>>();
 	let processing = false;
@@ -141,8 +117,8 @@ export function createMutationRuntime(
 		for (const [colName, col] of collections) {
 			viewMaps.set(colName, new Map(col.committed));
 		}
-		for (const intent of pending) {
-			applyIntentToViews(viewMaps, intent.ops);
+		for (const batch of pending) {
+			applyBatchToViews(viewMaps, batch.mutations);
 		}
 		for (const [colName, view] of viewMaps) {
 			cachedData.set(colName, view);
@@ -168,64 +144,67 @@ export function createMutationRuntime(
 		}
 	}
 
-	function resolveEvent(intent: PendingIntent): StoreMutateEvent {
+	function resolveEvent(batch: PendingBatch): StoreEvent {
 		const scratchMaps = new Map<string, Map<string, unknown>>();
-		const mutations: StoreSingleMutateEvent[] = [];
-		for (const op of intent.ops) {
-			if (!scratchMaps.has(op.collection)) {
-				const col = mustGet(collections, op.collection);
-				scratchMaps.set(op.collection, new Map(col.committed));
+		const events: StoreMutation[] = [];
+		for (const mutation of batch.mutations) {
+			if (!scratchMaps.has(mutation.collection)) {
+				const col = mustGet(collections, mutation.collection);
+				scratchMaps.set(mutation.collection, new Map(col.committed));
 			}
-			const scratch = mustGet(scratchMaps, op.collection);
-			const event = applySingleOp(scratch, op);
-			if (!event) throw new Error("Invariant: op failed during resolveEvent");
-			mutations.push(event);
+			const scratch = mustGet(scratchMaps, mutation.collection);
+			const event = applySingleMutation(scratch, mutation);
+			if (!event)
+				throw new Error("Invariant: mutation failed during resolveEvent");
+			events.push(event);
 		}
-		return { mutations };
+		return { mutations: events };
 	}
 
-	function applyIntentToCommitted(intent: PendingIntent): void {
-		for (const op of intent.ops) {
-			const col = mustGet(collections, op.collection);
-			switch (op.op) {
+	function applyBatchToCommitted(batch: PendingBatch): void {
+		for (const mutation of batch.mutations) {
+			const col = mustGet(collections, mutation.collection);
+			switch (mutation.op) {
 				case "insert":
-					col.committed.set(op.id, op.data);
+					col.committed.set(mutation.id, mutation.data);
 					break;
 				case "update": {
-					mustGet(col.committed, op.id);
-					col.committed.set(op.id, op.data);
+					mustGet(col.committed, mutation.id);
+					col.committed.set(mutation.id, mutation.data);
 					break;
 				}
 				case "remove":
-					col.committed.delete(op.id);
+					col.committed.delete(mutation.id);
 					break;
 			}
 		}
 	}
 
-	function getTouchedRecordKeys(intent: RuntimeIntent): Set<string> {
-		return new Set(intent.ops.map((op) => `${op.collection}\u0000${op.id}`));
+	function getTouchedRecordKeys(batch: Batch): Set<string> {
+		return new Set(
+			batch.mutations.map(
+				(mutation) => `${mutation.collection}\u0000${mutation.id}`,
+			),
+		);
 	}
 
-	function cascadeDependentIntents(
-		failedIntent: RuntimeIntent,
-	): PendingIntent[] {
-		const touchedKeys = getTouchedRecordKeys(failedIntent);
-		const cascaded: PendingIntent[] = [];
+	function cascadeDependentBatches(failedBatch: Batch): PendingBatch[] {
+		const touchedKeys = getTouchedRecordKeys(failedBatch);
+		const cascaded: PendingBatch[] = [];
 
 		for (let index = 0; index < pending.length; ) {
-			const intent = pending[index];
-			if (!intent) break;
+			const batch = pending[index];
+			if (!batch) break;
 
-			const touchesFailedRecord = intent.ops.some((op) =>
-				touchedKeys.has(`${op.collection}\u0000${op.id}`),
+			const touchesFailedRecord = batch.mutations.some((mutation) =>
+				touchedKeys.has(`${mutation.collection}\u0000${mutation.id}`),
 			);
 			if (!touchesFailedRecord) {
 				index++;
 				continue;
 			}
 
-			cascaded.push(intent);
+			cascaded.push(batch);
 			pending.splice(index, 1);
 		}
 
@@ -240,11 +219,11 @@ export function createMutationRuntime(
 
 	async function processNext(): Promise<void> {
 		while (pending.length > 0) {
-			const intent = pending[0];
-			if (!intent) break;
+			const batch = pending[0];
+			if (!batch) break;
 
 			try {
-				const commitEvent = resolveEvent(intent);
+				const commitEvent = resolveEvent(batch);
 				if (persister) {
 					await persister({
 						event: commitEvent,
@@ -256,42 +235,42 @@ export function createMutationRuntime(
 				}
 
 				pending.shift();
-				applyIntentToCommitted(intent);
+				applyBatchToCommitted(batch);
 				invalidateCache();
 				notify({ phase: "commit", mutations: commitEvent.mutations });
-				intent.resolve();
+				batch.resolve();
 			} catch (error) {
 				pending.shift();
-				const cascaded = cascadeDependentIntents(intent);
+				const cascaded = cascadeDependentBatches(batch);
 				invalidateCache();
 
 				notify({
 					phase: "rollback",
-					mutations: intent.optimisticEvent.mutations,
+					mutations: batch.optimisticEvent.mutations,
 					reason: error,
 				});
-				intent.reject(error);
+				batch.reject(error);
 
-				for (const cascadedIntent of cascaded) {
+				for (const cascadedBatch of cascaded) {
 					notify({
 						phase: "rollback",
-						mutations: cascadedIntent.optimisticEvent.mutations,
+						mutations: cascadedBatch.optimisticEvent.mutations,
 						reason: error,
 					});
-					cascadedIntent.reject(error);
+					cascadedBatch.reject(error);
 				}
 			}
 		}
 		processing = false;
 	}
 
-	function enqueue(intent: RuntimeIntent): Promise<void> {
+	function enqueue(batch: Batch): Promise<void> {
 		const { promise, resolve, reject } = Promise.withResolvers<void>();
-		pending.push({ ...intent, resolve, reject });
+		pending.push({ ...batch, resolve, reject });
 		invalidateCache();
 		notify({
 			phase: "optimistic",
-			mutations: intent.optimisticEvent.mutations,
+			mutations: batch.optimisticEvent.mutations,
 		});
 		drainQueue();
 		return promise;
@@ -311,8 +290,8 @@ export function createMutationRuntime(
 
 	function dispose(): void {
 		disposed = true;
-		for (const intent of pending) {
-			intent.reject(new DisposedError());
+		for (const batch of pending) {
+			batch.reject(new DisposedError());
 		}
 		pending.length = 0;
 		for (const col of collections.values()) {

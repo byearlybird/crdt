@@ -1,19 +1,20 @@
 export { collection, createStore } from "./src/createStore.ts";
 export { AbortError, DisposedError, SchemaError } from "./src/errors.ts";
 export type {
+	CollectionBatch,
 	CollectionConfig,
 	CollectionHandle,
 	CollectionsConfig,
 	InferInput,
 	StandardSchemaV1,
+	StoreBatch,
 	Store,
 	StoreConfig,
-	StoreMutateEvent,
+	StoreEvent,
 	StorePersistContext,
 	StorePersister,
+	StoreMutation,
 	StoreRecord,
 	StoreSchema,
-	StoreSingleMutateEvent,
 	StoreSubscribeEvent,
-	StoreTransaction,
 } from "./src/types.ts";

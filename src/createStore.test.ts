@@ -5,7 +5,7 @@ import { AbortError, DisposedError, SchemaError } from "./errors.ts";
 import type {
 	CollectionsConfig,
 	Store,
-	StoreMutateEvent,
+	StoreEvent,
 	StorePersister,
 	StoreSubscribeEvent,
 } from "./types.ts";
@@ -1051,8 +1051,8 @@ describe("createStore", () => {
 			expect(store.notes.data.has("n1")).toBe(false);
 		});
 
-		test("persister receives single transaction event with all mutations", async () => {
-			const events: StoreMutateEvent[] = [];
+		test("persister receives single batch event with all mutations", async () => {
+			const events: StoreEvent[] = [];
 			const store = createTestStore(
 				{
 					tasks: taskCollection(),
@@ -1133,7 +1133,7 @@ describe("createStore", () => {
 			expect(store.tasks.data.has("1")).toBe(false);
 		});
 
-		test("invalid operation in batch rejects", async () => {
+		test("invalid mutation in batch rejects", async () => {
 			const store = createTestStore({
 				tasks: taskCollection(),
 			});
@@ -1305,7 +1305,7 @@ describe("createStore", () => {
 			resolveGate();
 		});
 
-		test("all operations reject with DisposedError after dispose", async () => {
+		test("all mutations reject with DisposedError after dispose", async () => {
 			const store = createTestStore({
 				tasks: taskCollection([makeTask("1")]),
 			});
