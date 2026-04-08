@@ -125,11 +125,26 @@ describe("createStore", () => {
 			expect(store.tasks.data.get("1")).toEqual(task);
 		});
 
-		test("throws on duplicate id", () => {
+		test("rejects on duplicate id", async () => {
 			const store = createTestStore({
 				tasks: taskCollection([makeTask("1")]),
 			});
-			expect(() => store.tasks.insert(makeTask("1"))).toThrow("already exists");
+			await expect(store.tasks.insert(makeTask("1"))).rejects.toThrow(
+				"already exists",
+			);
+		});
+
+		test("duplicate id rejection does not emit optimistic events", async () => {
+			const events: StoreSubscribeEvent[] = [];
+			const store = createTestStore({
+				tasks: taskCollection([makeTask("1")]),
+			});
+			store.subscribe((event) => events.push(event));
+
+			await expect(store.tasks.insert(makeTask("1"))).rejects.toThrow(
+				"already exists",
+			);
+			expect(events).toEqual([]);
 		});
 
 		test("optimistic insert visible before commit", async () => {
@@ -178,12 +193,12 @@ describe("createStore", () => {
 			expect(store.tasks.data.get("1")?.title).toBe("Task 1!");
 		});
 
-		test("throws if updater function changes record id", () => {
+		test("rejects if updater function changes record id", async () => {
 			const store = createTestStore({ tasks: taskCollection([makeTask("1")]) });
 
-			expect(() =>
+			await expect(
 				store.tasks.update("1", (prev) => ({ ...prev, id: "2" })),
-			).toThrow("Record id cannot change during update");
+			).rejects.toThrow("Record id cannot change during update");
 			expect(store.tasks.data.get("1")).toEqual(makeTask("1"));
 		});
 
@@ -195,13 +210,13 @@ describe("createStore", () => {
 			void patch;
 		});
 
-		test("throws if record does not exist", () => {
+		test("rejects if record does not exist", async () => {
 			const store = createTestStore({
 				tasks: taskCollection(),
 			});
-			expect(() => store.tasks.update("nope", { status: "done" })).toThrow(
-				"does not exist",
-			);
+			await expect(
+				store.tasks.update("nope", { status: "done" }),
+			).rejects.toThrow("does not exist");
 		});
 	});
 
@@ -212,43 +227,47 @@ describe("createStore", () => {
 			expect(store.tasks.data.has("1")).toBe(false);
 		});
 
-		test("throws if record does not exist", () => {
+		test("rejects if record does not exist", async () => {
 			const store = createTestStore({
 				tasks: taskCollection(),
 			});
-			expect(() => store.tasks.remove("nope")).toThrow("does not exist");
+			await expect(store.tasks.remove("nope")).rejects.toThrow(
+				"does not exist",
+			);
 		});
 	});
 
 	describe("schema validation", () => {
-		test("insert with failing schema throws SchemaError, record absent", () => {
+		test("insert with failing schema rejects with SchemaError, record absent", async () => {
 			const store = createTestStore({
 				tasks: taskCollection(),
 			});
 
-			expect(() =>
+			await expect(
 				store.tasks.insert({ id: "1", title: "", status: "todo" }),
-			).toThrow(SchemaError);
+			).rejects.toBeInstanceOf(SchemaError);
 			expect(store.tasks.data.has("1")).toBe(false);
 		});
 
-		test("update with failing schema throws SchemaError, record unchanged", () => {
+		test("update with failing schema rejects with SchemaError, record unchanged", async () => {
 			const original = makeTask("1");
 			const store = createTestStore({
 				tasks: taskCollection([original]),
 			});
 
-			expect(() => store.tasks.update("1", { title: "" })).toThrow(SchemaError);
+			await expect(
+				store.tasks.update("1", { title: "" }),
+			).rejects.toBeInstanceOf(SchemaError);
 			expect(store.tasks.data.get("1")).toEqual(original);
 		});
 
-		test("SchemaError exposes structured issues", () => {
+		test("SchemaError exposes structured issues", async () => {
 			const store = createTestStore({
 				tasks: taskCollection(),
 			});
 
 			try {
-				store.tasks.insert({ id: "1", title: "", status: "todo" });
+				await store.tasks.insert({ id: "1", title: "", status: "todo" });
 				expect.unreachable("should have thrown");
 			} catch (e) {
 				expect(e).toBeInstanceOf(SchemaError);
@@ -273,17 +292,17 @@ describe("createStore", () => {
 			expect(validated).toBe(false);
 		});
 
-		test("T inferred from schema — no explicit generic needed", () => {
+		test("T inferred from schema — no explicit generic needed", async () => {
 			const store = createTestStore({
 				items: collection({
 					schema: z.object({ id: z.string(), value: z.number() }),
 				}),
 			});
-			expect(() =>
+			await expect(
 				// @ts-expect-error — TypeScript rejects wrong shape, proving T was inferred
 				store.items.insert({ id: "1", value: "not-a-number" }),
-			).toThrow(SchemaError);
-			void store.items.insert({ id: "2", value: 42 });
+			).rejects.toBeInstanceOf(SchemaError);
+			await store.items.insert({ id: "2", value: 42 });
 		});
 
 		test("collection() requires schema output with id: string", () => {
@@ -1122,22 +1141,23 @@ describe("createStore", () => {
 			expect(store.tasks.data.has("1")).toBe(false);
 		});
 
-		test("invalid operation in batch throws synchronously", () => {
+		test("invalid operation in batch rejects", async () => {
 			const store = createTestStore({
 				tasks: taskCollection(),
 			});
 
-			expect(() => {
+			await expect(
 				store.batch((tx) => {
 					tx.tasks.update("nope", { status: "done" });
-				});
-			}).toThrow("does not exist");
+				}),
+			).rejects.toThrow("does not exist");
 
 			expect(store.tasks.data.size).toBe(0);
 		});
 
-		test("exception in batch callback prevents enqueue", () => {
+		test("exception in batch callback rejects and prevents enqueue", async () => {
 			let persisterCalled = false;
+			const events: StoreSubscribeEvent[] = [];
 			const store = createTestStore(
 				{
 					tasks: taskCollection(),
@@ -1146,14 +1166,16 @@ describe("createStore", () => {
 					persisterCalled = true;
 				},
 			);
+			store.subscribe((event) => events.push(event));
 
-			expect(() => {
+			await expect(
 				store.batch(() => {
 					throw new Error("user error");
-				});
-			}).toThrow("user error");
+				}),
+			).rejects.toThrow("user error");
 
 			expect(persisterCalled).toBe(false);
+			expect(events).toEqual([]);
 			expect(store.tasks.data.size).toBe(0);
 		});
 
@@ -1225,16 +1247,16 @@ describe("createStore", () => {
 			expect(store.tasks.data.has("A")).toBe(false);
 		});
 
-		test("batch schema validation per-collection", () => {
+		test("batch schema validation per-collection rejects", async () => {
 			const store = createTestStore({
 				tasks: taskCollection(),
 			});
 
-			expect(() => {
+			await expect(
 				store.batch((tx) => {
 					tx.tasks.insert({ id: "1", title: "", status: "todo" });
-				});
-			}).toThrow(SchemaError);
+				}),
+			).rejects.toBeInstanceOf(SchemaError);
 
 			expect(store.tasks.data.size).toBe(0);
 		});
@@ -1291,22 +1313,26 @@ describe("createStore", () => {
 			resolveGate();
 		});
 
-		test("all operations throw DisposedError after dispose", () => {
+		test("all operations reject with DisposedError after dispose", async () => {
 			const store = createTestStore({
 				tasks: taskCollection([makeTask("1")]),
 			});
 			store.dispose();
 
-			expect(() => store.tasks.insert(makeTask("2"))).toThrow(DisposedError);
-			expect(() => store.tasks.update("1", { status: "done" })).toThrow(
+			await expect(store.tasks.insert(makeTask("2"))).rejects.toBeInstanceOf(
 				DisposedError,
 			);
-			expect(() => store.tasks.remove("1")).toThrow(DisposedError);
-			expect(() =>
+			await expect(
+				store.tasks.update("1", { status: "done" }),
+			).rejects.toBeInstanceOf(DisposedError);
+			await expect(store.tasks.remove("1")).rejects.toBeInstanceOf(
+				DisposedError,
+			);
+			await expect(
 				store.batch((tx) => {
 					tx.tasks.insert(makeTask("3"));
 				}),
-			).toThrow(DisposedError);
+			).rejects.toBeInstanceOf(DisposedError);
 		});
 
 		test("clears all collection data", () => {

@@ -47,17 +47,21 @@ function createEnqueueTransaction<C extends CollectionsConfig>(
 	collections: ReadonlyMap<string, CollectionState>,
 ): (transaction: (tx: StoreTransaction<C>) => void) => Promise<void> {
 	return (transaction) => {
-		runtime.assertNotDisposed();
+		try {
+			runtime.assertNotDisposed();
 
-		const intent = createBatchIntent<C>(
-			collections,
-			runtime.getCollectionData,
-			transaction,
-		);
-		if (!intent) {
-			return Promise.resolve();
+			const intent = createBatchIntent<C>(
+				collections,
+				runtime.getCollectionData,
+				transaction,
+			);
+			if (!intent) {
+				return Promise.resolve();
+			}
+			return runtime.enqueue(intent);
+		} catch (error) {
+			return Promise.reject(error);
 		}
-		return runtime.enqueue(intent);
 	};
 }
 
