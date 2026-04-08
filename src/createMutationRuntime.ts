@@ -2,6 +2,7 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { AbortError, DisposedError } from "./errors.ts";
 import { mustGet } from "./helpers.ts";
 import type {
+	StoreRecord,
 	StoreMutateEvent,
 	StorePersister,
 	StoreSingleMutateEvent,
@@ -18,8 +19,7 @@ export type StoreOp = {
 
 export type CollectionState = {
 	committed: Map<string, unknown>;
-	getId: (record: unknown) => string;
-	schema?: StandardSchemaV1;
+	schema: StandardSchemaV1<unknown, StoreRecord>;
 };
 
 export type RuntimeIntent = {

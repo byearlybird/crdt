@@ -14,10 +14,10 @@ export function mergeDelta(existing: unknown, delta: unknown): unknown {
 		: { ...(existing as object), ...(delta as object) };
 }
 
-export function parseWithSchema(
-	schema: StandardSchemaV1,
+export function parseWithSchema<S extends StandardSchemaV1>(
+	schema: S,
 	record: unknown,
-): unknown {
+): StandardSchemaV1.InferOutput<S> {
 	const result = schema["~standard"].validate(record);
 	if (result instanceof Promise) {
 		throw new TypeError("Async schema validation is not supported.");

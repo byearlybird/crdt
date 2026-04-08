@@ -16,8 +16,13 @@ const TaskSchema = z.object({
 	status: z.string(),
 });
 
+const NoteSchema = z.object({
+	id: z.string(),
+	body: z.string(),
+});
+
 type Task = z.infer<typeof TaskSchema>;
-type Note = { id: string; body: string };
+type Note = z.infer<typeof NoteSchema>;
 
 const makeTask = (id: string, title = `Task ${id}`, status = "todo"): Task => ({
 	id,
@@ -25,6 +30,12 @@ const makeTask = (id: string, title = `Task ${id}`, status = "todo"): Task => ({
 	status,
 });
 const makeNote = (id: string, body = `Note ${id}`): Note => ({ id, body });
+
+const taskCollection = (initial?: Task[]) =>
+	collection({ schema: TaskSchema, initial });
+
+const noteCollection = (initial?: Note[]) =>
+	collection({ schema: NoteSchema, initial });
 
 function createTestStore<C extends CollectionsConfig>(
 	collections: C,
@@ -37,8 +48,8 @@ describe("createStore", () => {
 	describe("initialization", () => {
 		test("creates store with multiple collections", () => {
 			const store = createTestStore({
-				tasks: collection({ getId: (t: Task) => t.id }),
-				notes: collection({ getId: (n: Note) => n.id }),
+				tasks: taskCollection(),
+				notes: noteCollection(),
 			});
 
 			expect(store.tasks.data.size).toBe(0);
@@ -47,14 +58,8 @@ describe("createStore", () => {
 
 		test("initial data populates collections independently", () => {
 			const store = createTestStore({
-				tasks: collection({
-					getId: (t: Task) => t.id,
-					initial: [makeTask("1"), makeTask("2")],
-				}),
-				notes: collection({
-					getId: (n: Note) => n.id,
-					initial: [makeNote("n1")],
-				}),
+				tasks: taskCollection([makeTask("1"), makeTask("2")]),
+				notes: noteCollection([makeNote("n1")]),
 			});
 
 			expect(store.tasks.data.size).toBe(2);
@@ -65,34 +70,23 @@ describe("createStore", () => {
 
 		test("returns the same data reference when unchanged", () => {
 			const store = createTestStore({
-				tasks: collection({
-					getId: (t: Task) => t.id,
-					initial: [makeTask("1")],
-				}),
+				tasks: taskCollection([makeTask("1")]),
 			});
 			expect(store.tasks.data).toBe(store.tasks.data);
 		});
 
 		test("snapshot returns plain array", () => {
 			const store = createTestStore({
-				tasks: collection({
-					getId: (t: Task) => t.id,
-					initial: [makeTask("1"), makeTask("2")],
-				}),
+				tasks: taskCollection([makeTask("1"), makeTask("2")]),
 			});
 			expect(store.tasks.snapshot()).toEqual([makeTask("1"), makeTask("2")]);
 		});
 
 		test("snapshot round-trips through initial", () => {
-			const store = createTestStore({
-				tasks: collection({
-					getId: (t: Task) => t.id,
-					initial: [makeTask("1")],
-				}),
-			});
+			const store = createTestStore({ tasks: taskCollection([makeTask("1")]) });
 			const snap = store.tasks.snapshot();
 			const store2 = createTestStore({
-				tasks: collection({ getId: (t: Task) => t.id, initial: snap }),
+				tasks: taskCollection(snap),
 			});
 			expect(store2.tasks.snapshot()).toEqual(snap);
 		});
@@ -104,7 +98,7 @@ describe("createStore", () => {
 			});
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				async () => {
 					await gate;
@@ -124,7 +118,7 @@ describe("createStore", () => {
 	describe("insert", () => {
 		test("adds record to data", async () => {
 			const store = createTestStore({
-				tasks: collection({ getId: (t: Task) => t.id }),
+				tasks: taskCollection(),
 			});
 			const task = makeTask("1");
 			await store.tasks.insert(task);
@@ -133,10 +127,7 @@ describe("createStore", () => {
 
 		test("throws on duplicate id", () => {
 			const store = createTestStore({
-				tasks: collection({
-					getId: (t: Task) => t.id,
-					initial: [makeTask("1")],
-				}),
+				tasks: taskCollection([makeTask("1")]),
 			});
 			expect(() => store.tasks.insert(makeTask("1"))).toThrow("already exists");
 		});
@@ -148,7 +139,7 @@ describe("createStore", () => {
 			});
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				async () => {
 					await gate;
@@ -167,7 +158,7 @@ describe("createStore", () => {
 		test("applies partial updates to existing records", async () => {
 			const original = makeTask("1");
 			const store = createTestStore({
-				tasks: collection({ getId: (t: Task) => t.id, initial: [original] }),
+				tasks: taskCollection([original]),
 			});
 
 			await store.tasks.update("1", { status: "done" });
@@ -178,12 +169,7 @@ describe("createStore", () => {
 		});
 
 		test("updater function receives current state", async () => {
-			const store = createTestStore({
-				tasks: collection({
-					getId: (t: Task) => t.id,
-					initial: [makeTask("1")],
-				}),
-			});
+			const store = createTestStore({ tasks: taskCollection([makeTask("1")]) });
 
 			await store.tasks.update("1", (prev) => ({
 				...prev,
@@ -192,9 +178,26 @@ describe("createStore", () => {
 			expect(store.tasks.data.get("1")?.title).toBe("Task 1!");
 		});
 
+		test("throws if updater function changes record id", () => {
+			const store = createTestStore({ tasks: taskCollection([makeTask("1")]) });
+
+			expect(() =>
+				store.tasks.update("1", (prev) => ({ ...prev, id: "2" })),
+			).toThrow("Record id cannot change during update");
+			expect(store.tasks.data.get("1")).toEqual(makeTask("1"));
+		});
+
+		test("object-form update excludes id at the type level", () => {
+			const store = createTestStore({ tasks: taskCollection([makeTask("1")]) });
+
+			// @ts-expect-error id is not allowed in object-form updates
+			const patch: Parameters<typeof store.tasks.update>[1] = { id: "2" };
+			void patch;
+		});
+
 		test("throws if record does not exist", () => {
 			const store = createTestStore({
-				tasks: collection({ getId: (t: Task) => t.id }),
+				tasks: taskCollection(),
 			});
 			expect(() => store.tasks.update("nope", { status: "done" })).toThrow(
 				"does not exist",
@@ -204,19 +207,14 @@ describe("createStore", () => {
 
 	describe("remove", () => {
 		test("removes record from data", async () => {
-			const store = createTestStore({
-				tasks: collection({
-					getId: (t: Task) => t.id,
-					initial: [makeTask("1")],
-				}),
-			});
+			const store = createTestStore({ tasks: taskCollection([makeTask("1")]) });
 			await store.tasks.remove("1");
 			expect(store.tasks.data.has("1")).toBe(false);
 		});
 
 		test("throws if record does not exist", () => {
 			const store = createTestStore({
-				tasks: collection({ getId: (t: Task) => t.id }),
+				tasks: taskCollection(),
 			});
 			expect(() => store.tasks.remove("nope")).toThrow("does not exist");
 		});
@@ -225,7 +223,7 @@ describe("createStore", () => {
 	describe("schema validation", () => {
 		test("insert with failing schema throws SchemaError, record absent", () => {
 			const store = createTestStore({
-				tasks: collection({ schema: TaskSchema, getId: (t) => t.id }),
+				tasks: taskCollection(),
 			});
 
 			expect(() =>
@@ -237,11 +235,7 @@ describe("createStore", () => {
 		test("update with failing schema throws SchemaError, record unchanged", () => {
 			const original = makeTask("1");
 			const store = createTestStore({
-				tasks: collection({
-					schema: TaskSchema,
-					getId: (t) => t.id,
-					initial: [original],
-				}),
+				tasks: taskCollection([original]),
 			});
 
 			expect(() => store.tasks.update("1", { title: "" })).toThrow(SchemaError);
@@ -250,7 +244,7 @@ describe("createStore", () => {
 
 		test("SchemaError exposes structured issues", () => {
 			const store = createTestStore({
-				tasks: collection({ schema: TaskSchema, getId: (t) => t.id }),
+				tasks: taskCollection(),
 			});
 
 			try {
@@ -271,7 +265,6 @@ describe("createStore", () => {
 			const store = createTestStore({
 				tasks: collection({
 					schema: trackingSchema,
-					getId: (t) => t.id,
 					initial: [makeTask("1")],
 				}),
 			});
@@ -284,7 +277,6 @@ describe("createStore", () => {
 			const store = createTestStore({
 				items: collection({
 					schema: z.object({ id: z.string(), value: z.number() }),
-					getId: (r) => r.id,
 				}),
 			});
 			expect(() =>
@@ -294,15 +286,18 @@ describe("createStore", () => {
 			void store.items.insert({ id: "2", value: 42 });
 		});
 
-		test("collection() helper infers getId param from schema", () => {
-			const store = createTestStore({
-				tasks: collection({ schema: TaskSchema, getId: (t) => t.id }),
-			});
+		test("collection() requires schema output with id: string", () => {
 			createTestStore({
-				// @ts-expect-error — t.nonexistent would error if getId param is properly typed
-				tasks: collection({ schema: TaskSchema, getId: (t) => t.nonexistent }),
+				// @ts-expect-error schema output must include string id
+				items: collection({ schema: z.object({ value: z.number() }) }),
 			});
-			void store;
+
+			createTestStore({
+				items: collection({
+					// @ts-expect-error schema output id must be a string
+					schema: z.object({ id: z.number(), value: z.number() }),
+				}),
+			});
 		});
 
 		test("insert accepts input type when schema has defaults", async () => {
@@ -314,7 +309,6 @@ describe("createStore", () => {
 			const store = createTestStore({
 				tasks: collection({
 					schema: SchemaWithDefaults,
-					getId: (t) => t.id,
 				}),
 			});
 
@@ -328,7 +322,7 @@ describe("createStore", () => {
 			expect(record?.id.length).toBeGreaterThan(0);
 		});
 
-		test("insert with defaults: getId receives parsed output", async () => {
+		test("insert with defaults uses parsed output id", async () => {
 			const Schema = z.object({
 				id: z.string().default(() => "generated-id"),
 				name: z.string(),
@@ -336,7 +330,6 @@ describe("createStore", () => {
 			const store = createTestStore({
 				items: collection({
 					schema: Schema,
-					getId: (item) => item.id,
 				}),
 			});
 
@@ -353,7 +346,6 @@ describe("createStore", () => {
 						id: z.string(),
 						title: z.string().transform((value) => value.trim()),
 					}),
-					getId: (item) => item.id,
 					initial: [{ id: "1", title: "first" }],
 				}),
 			});
@@ -371,7 +363,6 @@ describe("createStore", () => {
 			const store = createTestStore({
 				items: collection({
 					schema: Schema,
-					getId: (r) => r.id,
 				}),
 			});
 
@@ -385,11 +376,10 @@ describe("createStore", () => {
 
 		test("schema only applies to its collection, not others", async () => {
 			const store = createTestStore({
-				tasks: collection({ schema: TaskSchema, getId: (t) => t.id }),
-				notes: collection({ getId: (n: Note) => n.id }),
+				tasks: taskCollection(),
+				notes: noteCollection(),
 			});
 
-			// Notes have no schema — any shape works
 			await store.notes.insert({ id: "n1", body: "free-form" });
 			expect(store.notes.data.has("n1")).toBe(true);
 		});
@@ -398,16 +388,10 @@ describe("createStore", () => {
 	describe("convenience methods", () => {
 		test("single-op helpers match one-op batch behavior", async () => {
 			const direct = createTestStore({
-				tasks: collection({
-					getId: (t: Task) => t.id,
-					initial: [makeTask("1")],
-				}),
+				tasks: taskCollection([makeTask("1")]),
 			});
 			const batched = createTestStore({
-				tasks: collection({
-					getId: (t: Task) => t.id,
-					initial: [makeTask("1")],
-				}),
+				tasks: taskCollection([makeTask("1")]),
 			});
 			const directEvents: StoreSubscribeEvent[] = [];
 			const batchedEvents: StoreSubscribeEvent[] = [];
@@ -438,7 +422,7 @@ describe("createStore", () => {
 	describe("subscriptions", () => {
 		test("insert fires optimistic then commit with correct event shape", async () => {
 			const store = createTestStore({
-				tasks: collection({ getId: (t: Task) => t.id }),
+				tasks: taskCollection(),
 			});
 			const events: StoreSubscribeEvent[] = [];
 			store.subscribe((e) => events.push(e));
@@ -479,8 +463,8 @@ describe("createStore", () => {
 
 		test("events from multiple collections tagged with collection name", async () => {
 			const store = createTestStore({
-				tasks: collection({ getId: (t: Task) => t.id }),
-				notes: collection({ getId: (n: Note) => n.id }),
+				tasks: taskCollection(),
+				notes: noteCollection(),
 			});
 			const events: StoreSubscribeEvent[] = [];
 			store.subscribe((e) => events.push(e));
@@ -496,7 +480,7 @@ describe("createStore", () => {
 		test("update fires with correct record and previous", async () => {
 			const original = makeTask("1");
 			const store = createTestStore({
-				tasks: collection({ getId: (t: Task) => t.id, initial: [original] }),
+				tasks: taskCollection([original]),
 			});
 			const events: StoreSubscribeEvent[] = [];
 			store.subscribe((e) => events.push(e));
@@ -522,7 +506,7 @@ describe("createStore", () => {
 		test("remove fires with correct previous", async () => {
 			const original = makeTask("1");
 			const store = createTestStore({
-				tasks: collection({ getId: (t: Task) => t.id, initial: [original] }),
+				tasks: taskCollection([original]),
 			});
 			const events: StoreSubscribeEvent[] = [];
 			store.subscribe((e) => events.push(e));
@@ -547,7 +531,7 @@ describe("createStore", () => {
 
 		test("unsubscribe stops notifications", async () => {
 			const store = createTestStore({
-				tasks: collection({ getId: (t: Task) => t.id }),
+				tasks: taskCollection(),
 			});
 			const events: StoreSubscribeEvent[] = [];
 			const unsub = store.subscribe((e) => events.push(e));
@@ -560,7 +544,7 @@ describe("createStore", () => {
 
 		test("throwing subscriber does not break store or other subscribers", async () => {
 			const store = createTestStore({
-				tasks: collection({ getId: (t: Task) => t.id }),
+				tasks: taskCollection(),
 			});
 			const goodEvents: StoreSubscribeEvent[] = [];
 
@@ -577,7 +561,7 @@ describe("createStore", () => {
 
 		test("subscriber onError receives the thrown error and event", async () => {
 			const store = createTestStore({
-				tasks: collection({ getId: (t: Task) => t.id }),
+				tasks: taskCollection(),
 			});
 			const errors: Array<{ error: unknown; event: StoreSubscribeEvent }> = [];
 
@@ -602,7 +586,7 @@ describe("createStore", () => {
 
 		test("multiple subscribers all notified", async () => {
 			const store = createTestStore({
-				tasks: collection({ getId: (t: Task) => t.id }),
+				tasks: taskCollection(),
 			});
 			const events1: StoreSubscribeEvent[] = [];
 			const events2: StoreSubscribeEvent[] = [];
@@ -623,7 +607,7 @@ describe("createStore", () => {
 			});
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				async () => {
 					await gate;
@@ -650,7 +634,7 @@ describe("createStore", () => {
 			const seen: string[] = [];
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				(ctx) => {
 					seen.push(ctx.event.mutations[0]?.op ?? "missing");
@@ -665,8 +649,8 @@ describe("createStore", () => {
 			const collections: string[] = [];
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
-					notes: collection({ getId: (n: Note) => n.id }),
+					tasks: taskCollection(),
+					notes: noteCollection(),
 				},
 				(ctx) => {
 					const mutation = ctx.event.mutations[0];
@@ -684,7 +668,7 @@ describe("createStore", () => {
 			let persisterRan = false;
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				async () => {
 					await new Promise((r) => setTimeout(r, 10));
@@ -706,7 +690,7 @@ describe("createStore", () => {
 			const events: StoreSubscribeEvent[] = [];
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				(ctx) => {
 					ctx.abort("denied");
@@ -733,7 +717,7 @@ describe("createStore", () => {
 			const customErr = new Error("custom");
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				() => {
 					throw customErr;
@@ -758,7 +742,7 @@ describe("createStore", () => {
 			});
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				async (ctx) => {
 					const id = ctx.event.mutations[0]?.id ?? "other";
@@ -793,8 +777,8 @@ describe("createStore", () => {
 			});
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
-					notes: collection({ getId: (n: Note) => n.id }),
+					tasks: taskCollection(),
+					notes: noteCollection(),
 				},
 				async (ctx) => {
 					const col = ctx.event.mutations[0]?.collection ?? "unknown";
@@ -819,7 +803,7 @@ describe("createStore", () => {
 		test("failed insert does not affect independent insert", async () => {
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				async (ctx) => {
 					await Promise.resolve();
@@ -847,6 +831,12 @@ describe("createStore", () => {
 		});
 
 		test("failed mutation does not affect unrelated update", async () => {
+			const CountTaskSchema = z.object({
+				id: z.string(),
+				title: z.string(),
+				status: z.string(),
+				count: z.number(),
+			});
 			type CountTask = {
 				id: string;
 				title: string;
@@ -862,7 +852,7 @@ describe("createStore", () => {
 			const store = createTestStore(
 				{
 					tasks: collection({
-						getId: (t: CountTask) => t.id,
+						schema: CountTaskSchema,
 						initial: [initial],
 					}),
 				},
@@ -900,7 +890,7 @@ describe("createStore", () => {
 			const events: StoreSubscribeEvent[] = [];
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				async (ctx) => {
 					await Promise.resolve();
@@ -929,7 +919,7 @@ describe("createStore", () => {
 		test("cascaded promises reject with upstream error", async () => {
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				async (ctx) => {
 					await Promise.resolve();
@@ -965,7 +955,7 @@ describe("createStore", () => {
 		test("batch touching a failed record is rejected as a whole", async () => {
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				async (ctx) => {
 					await Promise.resolve();
@@ -998,12 +988,7 @@ describe("createStore", () => {
 
 	describe("batch", () => {
 		test("single-collection batch: ops all appear in data", async () => {
-			const store = createTestStore({
-				tasks: collection({
-					getId: (t: Task) => t.id,
-					initial: [makeTask("1")],
-				}),
-			});
+			const store = createTestStore({ tasks: taskCollection([makeTask("1")]) });
 
 			await store.batch((tx) => {
 				tx.tasks.insert(makeTask("2"));
@@ -1019,11 +1004,8 @@ describe("createStore", () => {
 
 		test("cross-collection batch: atomic commit across collections", async () => {
 			const store = createTestStore({
-				tasks: collection({
-					getId: (t: Task) => t.id,
-					initial: [makeTask("1")],
-				}),
-				notes: collection({ getId: (n: Note) => n.id }),
+				tasks: taskCollection([makeTask("1")]),
+				notes: noteCollection(),
 			});
 
 			await store.batch((tx) => {
@@ -1038,11 +1020,8 @@ describe("createStore", () => {
 		test("cross-collection batch: atomic rollback on persister abort", async () => {
 			const store = createTestStore(
 				{
-					tasks: collection({
-						getId: (t: Task) => t.id,
-						initial: [makeTask("1")],
-					}),
-					notes: collection({ getId: (n: Note) => n.id }),
+					tasks: taskCollection([makeTask("1")]),
+					notes: noteCollection(),
 				},
 				() => {
 					throw new Error("fail");
@@ -1065,8 +1044,8 @@ describe("createStore", () => {
 			const events: StoreMutateEvent[] = [];
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
-					notes: collection({ getId: (n: Note) => n.id }),
+					tasks: taskCollection(),
+					notes: noteCollection(),
 				},
 				(ctx) => {
 					events.push(ctx.event);
@@ -1091,7 +1070,7 @@ describe("createStore", () => {
 			});
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				async () => {
 					await gate;
@@ -1119,7 +1098,7 @@ describe("createStore", () => {
 
 		test("tx.insert then tx.update on same ID", async () => {
 			const store = createTestStore({
-				tasks: collection({ getId: (t: Task) => t.id }),
+				tasks: taskCollection(),
 			});
 
 			await store.batch((tx) => {
@@ -1132,7 +1111,7 @@ describe("createStore", () => {
 
 		test("tx.insert then tx.remove on same ID", async () => {
 			const store = createTestStore({
-				tasks: collection({ getId: (t: Task) => t.id }),
+				tasks: taskCollection(),
 			});
 
 			await store.batch((tx) => {
@@ -1145,7 +1124,7 @@ describe("createStore", () => {
 
 		test("invalid operation in batch throws synchronously", () => {
 			const store = createTestStore({
-				tasks: collection({ getId: (t: Task) => t.id }),
+				tasks: taskCollection(),
 			});
 
 			expect(() => {
@@ -1161,7 +1140,7 @@ describe("createStore", () => {
 			let persisterCalled = false;
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				() => {
 					persisterCalled = true;
@@ -1182,7 +1161,7 @@ describe("createStore", () => {
 			let persisterCalled = false;
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				() => {
 					persisterCalled = true;
@@ -1198,7 +1177,7 @@ describe("createStore", () => {
 			const order: string[] = [];
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				async (ctx) => {
 					order.push(ctx.event.mutations.length === 1 ? "single" : "batch");
@@ -1222,7 +1201,7 @@ describe("createStore", () => {
 		test("cascade: later intent depending on batch insert is cascaded", async () => {
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				async (ctx) => {
 					await Promise.resolve();
@@ -1248,7 +1227,7 @@ describe("createStore", () => {
 
 		test("batch schema validation per-collection", () => {
 			const store = createTestStore({
-				tasks: collection({ schema: TaskSchema, getId: (t) => t.id }),
+				tasks: taskCollection(),
 			});
 
 			expect(() => {
@@ -1267,10 +1246,7 @@ describe("createStore", () => {
 			});
 			const store = createTestStore(
 				{
-					tasks: collection({
-						getId: (t: Task) => t.id,
-						initial: [makeTask("1", "old")],
-					}),
+					tasks: taskCollection([makeTask("1", "old")]),
 				},
 				async () => {
 					await gate;
@@ -1301,7 +1277,7 @@ describe("createStore", () => {
 			});
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				async () => {
 					await gate;
@@ -1317,10 +1293,7 @@ describe("createStore", () => {
 
 		test("all operations throw DisposedError after dispose", () => {
 			const store = createTestStore({
-				tasks: collection({
-					getId: (t: Task) => t.id,
-					initial: [makeTask("1")],
-				}),
+				tasks: taskCollection([makeTask("1")]),
 			});
 			store.dispose();
 
@@ -1338,14 +1311,8 @@ describe("createStore", () => {
 
 		test("clears all collection data", () => {
 			const store = createTestStore({
-				tasks: collection({
-					getId: (t: Task) => t.id,
-					initial: [makeTask("1"), makeTask("2")],
-				}),
-				notes: collection({
-					getId: (n: Note) => n.id,
-					initial: [makeNote("n1")],
-				}),
+				tasks: taskCollection([makeTask("1"), makeTask("2")]),
+				notes: noteCollection([makeNote("n1")]),
 			});
 
 			store.dispose();
@@ -1363,7 +1330,7 @@ describe("createStore", () => {
 			});
 			const store = createTestStore(
 				{
-					tasks: collection({ getId: (t: Task) => t.id }),
+					tasks: taskCollection(),
 				},
 				async () => {
 					await gate;

@@ -9,29 +9,18 @@ import type {
 	CollectionConfig,
 	CollectionHandle,
 	CollectionsConfig,
-	SchemaCollectionConfig,
 	Store,
 	StoreConfig,
+	StoreRecord,
+	StoreSchema,
 	StoreTransaction,
 } from "./types.ts";
 
-export function collection<
-	S extends StandardSchemaV1,
-	Id extends string = string,
->(config: {
+export function collection<S extends StoreSchema>(config: {
 	schema: S;
-	getId: (record: StandardSchemaV1.InferOutput<S>) => Id;
 	initial?: StandardSchemaV1.InferOutput<S>[];
-}): SchemaCollectionConfig<S, Id>;
-export function collection<T, Id extends string = string>(config: {
-	getId: (record: T) => Id;
-	initial?: T[];
-}): CollectionConfig<T, Id>;
-export function collection(
-	// biome-ignore lint/suspicious/noExplicitAny: overload implementation
-	config: any,
-) {
-	return config;
+}): CollectionConfig<S> {
+	return config as CollectionConfig<S>;
 }
 
 function createCollections(
@@ -39,18 +28,15 @@ function createCollections(
 ): Map<string, CollectionState> {
 	const collections = new Map<string, CollectionState>();
 	for (const [name, cfg] of Object.entries(config)) {
-		const schema =
-			"schema" in cfg ? (cfg.schema as StandardSchemaV1) : undefined;
 		const committed = new Map<string, unknown>();
 		if (cfg.initial) {
 			for (const record of cfg.initial) {
-				committed.set(cfg.getId(record as never), record);
+				committed.set(record.id, record);
 			}
 		}
 		collections.set(name, {
 			committed,
-			getId: cfg.getId as (record: unknown) => string,
-			schema,
+			schema: cfg.schema as StandardSchemaV1<unknown, StoreRecord>,
 		});
 	}
 	return collections;
@@ -75,16 +61,19 @@ function createEnqueueTransaction<C extends CollectionsConfig>(
 	};
 }
 
-function createCollectionHandle<T, Id extends string, TInput = T>(
+function createCollectionHandle<T extends StoreRecord, TInput = T>(
 	name: string,
 	runtime: MutationRuntime,
 	enqueueTransaction: (
 		transaction: (tx: Record<string, unknown>) => void,
 	) => Promise<void>,
-): CollectionHandle<T, Id, TInput> {
+): CollectionHandle<T, TInput> {
 	return {
-		get data(): ReadonlyMap<Id, Readonly<T>> {
-			return runtime.getCollectionData(name) as ReadonlyMap<Id, Readonly<T>>;
+		get data(): ReadonlyMap<string, Readonly<T>> {
+			return runtime.getCollectionData(name) as ReadonlyMap<
+				string,
+				Readonly<T>
+			>;
 		},
 
 		insert(record: TInput): Promise<void> {
@@ -93,19 +82,25 @@ function createCollectionHandle<T, Id extends string, TInput = T>(
 			});
 		},
 
-		update(id: Id, delta: Partial<T> | ((prev: T) => T)): Promise<void> {
+		update(
+			id: string,
+			delta: Partial<Omit<T, "id">> | ((prev: T) => T),
+		): Promise<void> {
 			return enqueueTransaction((tx) => {
 				(
 					tx[name] as {
-						update(id: Id, delta: Partial<T> | ((prev: T) => T)): void;
+						update(
+							id: string,
+							delta: Partial<Omit<T, "id">> | ((prev: T) => T),
+						): void;
 					}
 				).update(id, delta);
 			});
 		},
 
-		remove(id: Id): Promise<void> {
+		remove(id: string): Promise<void> {
 			return enqueueTransaction((tx) => {
-				(tx[name] as { remove(id: Id): void }).remove(id);
+				(tx[name] as { remove(id: string): void }).remove(id);
 			});
 		},
 

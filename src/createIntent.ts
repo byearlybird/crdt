@@ -30,8 +30,8 @@ type IntentBuildResult = {
 export function buildInsertIntent(opts: BuildInsertOptions): IntentBuildResult {
 	const { collectionName, state, record } = opts;
 
-	const parsed = state.schema ? parseWithSchema(state.schema, record) : record;
-	const id = state.getId(parsed);
+	const parsed = parseWithSchema(state.schema, record);
+	const id = parsed.id;
 
 	const optimisticEvent: StoreSingleMutateEvent = {
 		collection: collectionName,
@@ -55,7 +55,10 @@ export function buildUpdateIntent(opts: BuildUpdateOptions): IntentBuildResult {
 	const { collectionName, state, existingRecord, id, delta } = opts;
 
 	const merged = mergeDelta(existingRecord, delta);
-	const parsed = state.schema ? parseWithSchema(state.schema, merged) : merged;
+	const parsed = parseWithSchema(state.schema, merged);
+	if (parsed.id !== id) {
+		throw new Error("Record id cannot change during update");
+	}
 
 	const optimisticEvent: StoreSingleMutateEvent = {
 		collection: collectionName,
