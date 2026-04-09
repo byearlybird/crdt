@@ -1,15 +1,8 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { SchemaError } from "./errors.ts";
-import type { Batch, CollectionState, Mutation } from "./internalTypes.ts";
+import type { Batch, CollectionState, QueuedMutation } from "./internalTypes.ts";
+import { mustGet } from "./mustGet.ts";
 import type { CollectionsConfig, StoreBatch, StoreMutation } from "./types.ts";
-
-function mustGet<K, V>(map: ReadonlyMap<K, V>, key: K): V {
-	const value = map.get(key);
-	if (value === undefined) {
-		throw new Error(`Invariant: missing key ${String(key)}`);
-	}
-	return value;
-}
 
 function mergeDelta(existing: unknown, delta: unknown): unknown {
 	return typeof delta === "function"
@@ -36,7 +29,7 @@ export function buildBatch<C extends CollectionsConfig>(
 	getCollectionData: (name: string) => ReadonlyMap<string, unknown>,
 	runBatch: (batch: StoreBatch<C>) => void,
 ): Batch | null {
-	const mutations: Mutation[] = [];
+	const mutations: QueuedMutation[] = [];
 	const optimisticMutations: StoreMutation[] = [];
 
 	const views = new Map<string, Map<string, unknown>>();
@@ -50,7 +43,7 @@ export function buildBatch<C extends CollectionsConfig>(
 			insert(record: unknown): void {
 				const parsed = parseWithSchema(col.schema, record);
 				const id = parsed.id;
-				const mutation: Mutation = {
+				const mutation: QueuedMutation = {
 					collection: name,
 					op: "insert",
 					id,
@@ -86,7 +79,7 @@ export function buildBatch<C extends CollectionsConfig>(
 				if (parsed.id !== id) {
 					throw new Error("Record id cannot change during update");
 				}
-				const mutation: Mutation = {
+				const mutation: QueuedMutation = {
 					collection: name,
 					op: "update",
 					id,
@@ -112,7 +105,7 @@ export function buildBatch<C extends CollectionsConfig>(
 					throw new Error(`Record with ID "${id}" does not exist`);
 				}
 
-				const mutation: Mutation = {
+				const mutation: QueuedMutation = {
 					collection: name,
 					op: "remove",
 					id,
@@ -140,8 +133,6 @@ export function buildBatch<C extends CollectionsConfig>(
 
 	return {
 		mutations,
-		optimisticEvent: {
-			mutations: optimisticMutations,
-		},
+		optimisticMutations,
 	};
 }

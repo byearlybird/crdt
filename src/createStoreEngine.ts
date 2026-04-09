@@ -2,24 +2,16 @@ import { AbortError, DisposedError } from "./errors.ts";
 import type {
 	Batch,
 	CollectionState,
-	Mutation,
-	MutationRuntime,
+	QueuedMutation,
+	StoreEngine,
 } from "./internalTypes.ts";
+import { mustGet } from "./mustGet.ts";
 import type {
-	StoreEvent,
 	StoreMutation,
 	StorePersister,
 	StoreSubscribeEvent,
 	StoreSubscribeOptions,
 } from "./types.ts";
-
-function mustGet<K, V>(map: ReadonlyMap<K, V>, key: K): V {
-	const value = map.get(key);
-	if (value === undefined) {
-		throw new Error(`Invariant: missing key ${String(key)}`);
-	}
-	return value;
-}
 
 type PendingBatch = Batch & {
 	resolve: () => void;
@@ -32,7 +24,7 @@ type Subscriber = {
 };
 function applySingleMutation(
 	target: Map<string, unknown>,
-	mutation: Mutation,
+	mutation: QueuedMutation,
 ): StoreMutation | null {
 	switch (mutation.op) {
 		case "insert": {
@@ -75,7 +67,7 @@ function applySingleMutation(
 
 function applyBatchToViews(
 	viewMaps: Map<string, Map<string, unknown>>,
-	mutations: Mutation[],
+	mutations: QueuedMutation[],
 ): boolean {
 	const affected = [
 		...new Set(mutations.map((mutation) => mutation.collection)),
@@ -98,10 +90,10 @@ function applyBatchToViews(
 	return true;
 }
 
-export function createMutationRuntime(
+export function createStoreEngine(
 	collections: ReadonlyMap<string, CollectionState>,
 	persister?: StorePersister,
-): MutationRuntime {
+): StoreEngine {
 	const pending: PendingBatch[] = [];
 	const subscribers = new Set<Subscriber>();
 	const cachedData = new Map<string, ReadonlyMap<string, unknown>>();
@@ -144,9 +136,9 @@ export function createMutationRuntime(
 		}
 	}
 
-	function resolveEvent(batch: PendingBatch): StoreEvent {
+	function resolveCommitMutations(batch: PendingBatch): StoreMutation[] {
 		const scratchMaps = new Map<string, Map<string, unknown>>();
-		const events: StoreMutation[] = [];
+		const resolved: StoreMutation[] = [];
 		for (const mutation of batch.mutations) {
 			if (!scratchMaps.has(mutation.collection)) {
 				const col = mustGet(collections, mutation.collection);
@@ -155,10 +147,10 @@ export function createMutationRuntime(
 			const scratch = mustGet(scratchMaps, mutation.collection);
 			const event = applySingleMutation(scratch, mutation);
 			if (!event)
-				throw new Error("Invariant: mutation failed during resolveEvent");
-			events.push(event);
+				throw new Error("Invariant: mutation failed during commit resolution");
+			resolved.push(event);
 		}
-		return { mutations: events };
+		return resolved;
 	}
 
 	function applyBatchToCommitted(batch: PendingBatch): void {
@@ -223,10 +215,10 @@ export function createMutationRuntime(
 			if (!batch) break;
 
 			try {
-				const commitEvent = resolveEvent(batch);
+				const commitMutations = resolveCommitMutations(batch);
 				if (persister) {
 					await persister({
-						event: commitEvent,
+						mutations: commitMutations,
 						abort(reason?: string) {
 							throw new AbortError(reason);
 						},
@@ -237,7 +229,7 @@ export function createMutationRuntime(
 				pending.shift();
 				applyBatchToCommitted(batch);
 				invalidateCache();
-				notify({ phase: "commit", mutations: commitEvent.mutations });
+				notify({ phase: "commit", mutations: commitMutations });
 				batch.resolve();
 			} catch (error) {
 				pending.shift();
@@ -246,7 +238,7 @@ export function createMutationRuntime(
 
 				notify({
 					phase: "rollback",
-					mutations: batch.optimisticEvent.mutations,
+					mutations: batch.optimisticMutations,
 					reason: error,
 				});
 				batch.reject(error);
@@ -254,7 +246,7 @@ export function createMutationRuntime(
 				for (const cascadedBatch of cascaded) {
 					notify({
 						phase: "rollback",
-						mutations: cascadedBatch.optimisticEvent.mutations,
+						mutations: cascadedBatch.optimisticMutations,
 						reason: error,
 					});
 					cascadedBatch.reject(error);
@@ -270,7 +262,7 @@ export function createMutationRuntime(
 		invalidateCache();
 		notify({
 			phase: "optimistic",
-			mutations: batch.optimisticEvent.mutations,
+			mutations: batch.optimisticMutations,
 		});
 		drainQueue();
 		return promise;

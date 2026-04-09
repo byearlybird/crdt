@@ -82,10 +82,6 @@ export type StoreMutation =
 			readonly previous: unknown;
 	  };
 
-export type StoreEvent = {
-	readonly mutations: ReadonlyArray<StoreMutation>;
-};
-
 export type StoreSubscribeEvent =
 	| {
 			readonly phase: "optimistic";
@@ -108,7 +104,7 @@ export type StoreSubscribeOptions = {
 // --- Persister ---
 
 export type StorePersistContext = {
-	readonly event: StoreEvent;
+	readonly mutations: ReadonlyArray<StoreMutation>;
 	readonly abort: (reason?: string) => void;
 };
 

@@ -1,10 +1,7 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import type {
-	CollectionHandle,
 	CollectionsConfig,
-	InferInput,
-	InferRecord,
-	StoreEvent,
+	StoreMutation,
 	StoreRecord,
 	StoreSubscribeEvent,
 	StoreSubscribeOptions,
@@ -15,11 +12,7 @@ export type CollectionName<C extends CollectionsConfig> = Extract<
 	string
 >;
 
-export type CollectionHandles<C extends CollectionsConfig> = {
-	[K in keyof C]: CollectionHandle<InferRecord<C[K]>, InferInput<C[K]>>;
-};
-
-export type Mutation = {
+export type QueuedMutation = {
 	collection: string;
 	op: "insert" | "update" | "remove";
 	id: string;
@@ -32,11 +25,11 @@ export type CollectionState = {
 };
 
 export type Batch = {
-	mutations: Mutation[];
-	optimisticEvent: StoreEvent;
+	mutations: QueuedMutation[];
+	optimisticMutations: StoreMutation[];
 };
 
-export type MutationRuntime = {
+export type StoreEngine = {
 	getCollectionData(name: string): ReadonlyMap<string, unknown>;
 	enqueue(batch: Batch): Promise<void>;
 	subscribe(

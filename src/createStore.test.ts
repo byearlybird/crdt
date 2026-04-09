@@ -5,7 +5,7 @@ import { AbortError, DisposedError, SchemaError } from "./errors.ts";
 import type {
 	CollectionsConfig,
 	Store,
-	StoreEvent,
+	StoreMutation,
 	StorePersister,
 	StoreSubscribeEvent,
 } from "./types.ts";
@@ -648,7 +648,7 @@ describe("createStore", () => {
 					tasks: taskCollection(),
 				},
 				(ctx) => {
-					seen.push(ctx.event.mutations[0]?.op ?? "missing");
+					seen.push(ctx.mutations[0]?.op ?? "missing");
 				},
 			);
 
@@ -664,7 +664,7 @@ describe("createStore", () => {
 					notes: noteCollection(),
 				},
 				(ctx) => {
-					const mutation = ctx.event.mutations[0];
+					const mutation = ctx.mutations[0];
 					if (mutation) collections.push(mutation.collection);
 				},
 			);
@@ -756,7 +756,7 @@ describe("createStore", () => {
 					tasks: taskCollection(),
 				},
 				async (ctx) => {
-					const id = ctx.event.mutations[0]?.id ?? "other";
+					const id = ctx.mutations[0]?.id ?? "other";
 					order.push(`start:${id}`);
 					if (id === "1") await firstGate;
 					if (id === "2") await secondGate;
@@ -792,7 +792,7 @@ describe("createStore", () => {
 					notes: noteCollection(),
 				},
 				async (ctx) => {
-					const col = ctx.event.mutations[0]?.collection ?? "unknown";
+					const col = ctx.mutations[0]?.collection ?? "unknown";
 					if (col === "tasks") await gate;
 					order.push(col);
 				},
@@ -819,7 +819,7 @@ describe("createStore", () => {
 				async (ctx) => {
 					await Promise.resolve();
 					if (
-						ctx.event.mutations.some(
+						ctx.mutations.some(
 							(mutation) => mutation.op === "insert" && mutation.id === "A",
 						)
 					) {
@@ -870,7 +870,7 @@ describe("createStore", () => {
 				async (ctx) => {
 					await Promise.resolve();
 					if (
-						ctx.event.mutations.some(
+						ctx.mutations.some(
 							(mutation) => mutation.op === "insert" && mutation.id === "A",
 						)
 					)
@@ -906,7 +906,7 @@ describe("createStore", () => {
 				async (ctx) => {
 					await Promise.resolve();
 					if (
-						ctx.event.mutations.some(
+						ctx.mutations.some(
 							(mutation) => mutation.op === "insert" && mutation.id === "A",
 						)
 					)
@@ -935,7 +935,7 @@ describe("createStore", () => {
 				async (ctx) => {
 					await Promise.resolve();
 					if (
-						ctx.event.mutations.some(
+						ctx.mutations.some(
 							(mutation) => mutation.op === "insert" && mutation.id === "A",
 						)
 					)
@@ -971,7 +971,7 @@ describe("createStore", () => {
 				async (ctx) => {
 					await Promise.resolve();
 					if (
-						ctx.event.mutations.some(
+						ctx.mutations.some(
 							(mutation) => mutation.op === "insert" && mutation.id === "A",
 						)
 					)
@@ -1052,14 +1052,14 @@ describe("createStore", () => {
 		});
 
 		test("persister receives single batch event with all mutations", async () => {
-			const events: StoreEvent[] = [];
+			const allMutations: ReadonlyArray<StoreMutation>[] = [];
 			const store = createTestStore(
 				{
 					tasks: taskCollection(),
 					notes: noteCollection(),
 				},
 				(ctx) => {
-					events.push(ctx.event);
+					allMutations.push(ctx.mutations);
 				},
 			);
 
@@ -1068,10 +1068,10 @@ describe("createStore", () => {
 				tx.notes.insert(makeNote("n1"));
 			});
 
-			expect(events).toHaveLength(1);
-			expect(events[0]?.mutations).toHaveLength(2);
-			expect(events[0]?.mutations[0]?.collection).toBe("tasks");
-			expect(events[0]?.mutations[1]?.collection).toBe("notes");
+			expect(allMutations).toHaveLength(1);
+			expect(allMutations[0]).toHaveLength(2);
+			expect(allMutations[0]?.[0]?.collection).toBe("tasks");
+			expect(allMutations[0]?.[1]?.collection).toBe("notes");
 		});
 
 		test("subscriber receives optimistic immediately, commit after persister", async () => {
@@ -1194,7 +1194,7 @@ describe("createStore", () => {
 					tasks: taskCollection(),
 				},
 				async (ctx) => {
-					order.push(ctx.event.mutations.length === 1 ? "single" : "batch");
+					order.push(ctx.mutations.length === 1 ? "single" : "batch");
 					await Promise.resolve();
 				},
 			);
@@ -1220,7 +1220,7 @@ describe("createStore", () => {
 				async (ctx) => {
 					await Promise.resolve();
 					if (
-						ctx.event.mutations.some(
+						ctx.mutations.some(
 							(mutation) => mutation.op === "insert" && mutation.id === "A",
 						)
 					)

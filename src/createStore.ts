@@ -1,21 +1,20 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { buildBatch } from "./buildBatch.ts";
+import { createStoreEngine } from "./createStoreEngine.ts";
 import type {
-	CollectionHandles,
 	CollectionName,
 	CollectionState,
-	MutationRuntime,
+	StoreEngine,
 } from "./internalTypes.ts";
-import { createMutationRuntime } from "./createMutationRuntime.ts";
 import type {
 	CollectionBatch,
-	StoreBatch,
 	CollectionConfig,
 	CollectionHandle,
 	CollectionsConfig,
 	InferInput,
 	InferRecord,
 	Store,
+	StoreBatch,
 	StoreConfig,
 	StoreRecord,
 	StoreSchema,
@@ -47,35 +46,12 @@ function createCollections(
 	return collections;
 }
 
-function createEnqueueBatch<C extends CollectionsConfig>(
-	runtime: MutationRuntime,
-	collections: ReadonlyMap<string, CollectionState>,
-): (runBatch: (batch: StoreBatch<C>) => void) => Promise<void> {
-	return (runBatch) => {
-		try {
-			runtime.assertNotDisposed();
-
-			const queuedBatch = buildBatch<C>(
-				collections,
-				runtime.getCollectionData,
-				runBatch,
-			);
-			if (!queuedBatch) {
-				return Promise.resolve();
-			}
-			return runtime.enqueue(queuedBatch);
-		} catch (error) {
-			return Promise.reject(error);
-		}
-	};
-}
-
 function createCollectionHandle<
 	C extends CollectionsConfig,
 	K extends CollectionName<C>,
 >(
 	name: K,
-	runtime: MutationRuntime,
+	runtime: StoreEngine,
 	enqueueBatch: (runBatch: (batch: StoreBatch<C>) => void) => Promise<void>,
 ): CollectionHandle<InferRecord<C[K]>, InferInput<C[K]>> {
 	type RecordType = InferRecord<C[K]>;
@@ -123,44 +99,44 @@ function createCollectionHandle<
 	};
 }
 
-function createCollectionHandles<C extends CollectionsConfig>(
-	config: C,
-	runtime: MutationRuntime,
-	enqueueBatch: (runBatch: (batch: StoreBatch<C>) => void) => Promise<void>,
-): CollectionHandles<C> {
-	const names = Object.keys(config) as CollectionName<C>[];
-	const handles: Partial<CollectionHandles<C>> = {};
-	for (const name of names) {
+export function createStore<C extends CollectionsConfig>(
+	config: StoreConfig<C>,
+): Store<C> {
+	const collections = createCollections(config.collections);
+	const runtime = createStoreEngine(collections, config.persister);
+
+	function enqueueBatch(
+		runBatch: (batch: StoreBatch<C>) => void,
+	): Promise<void> {
+		try {
+			runtime.assertNotDisposed();
+			const queuedBatch = buildBatch<C>(
+				collections,
+				runtime.getCollectionData,
+				runBatch,
+			);
+			if (!queuedBatch) return Promise.resolve();
+			return runtime.enqueue(queuedBatch);
+		} catch (error) {
+			return Promise.reject(error);
+		}
+	}
+
+	const handles = {} as {
+		[K in keyof C]: CollectionHandle<InferRecord<C[K]>, InferInput<C[K]>>;
+	};
+	for (const name of Object.keys(config.collections) as CollectionName<C>[]) {
 		handles[name] = createCollectionHandle<C, typeof name>(
 			name,
 			runtime,
 			enqueueBatch,
 		);
 	}
-	return handles as CollectionHandles<C>;
-}
 
-export function createStore<C extends CollectionsConfig>(
-	config: StoreConfig<C>,
-): Store<C> {
-	const collections = createCollections(config.collections);
-	const runtime = createMutationRuntime(collections, config.persister);
-	const enqueueBatch = createEnqueueBatch<C>(runtime, collections);
-	const collectionHandles = createCollectionHandles(
-		config.collections,
-		runtime,
-		enqueueBatch,
-	);
-
-	const store: Store<C> = {
-		...collectionHandles,
-		batch(runBatch: (batch: StoreBatch<C>) => void): Promise<void> {
-			return enqueueBatch(runBatch);
-		},
-
+	return {
+		...handles,
+		batch: enqueueBatch,
 		subscribe: runtime.subscribe,
 		dispose: runtime.dispose,
 	};
-
-	return store;
 }
