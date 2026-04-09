@@ -83,9 +83,7 @@ function applyBatchToViews(
 		if (!applySingleMutation(target, mutation)) return false;
 	}
 	for (const [key, value] of scratch) {
-		const view = mustGet(viewMaps, key);
-		view.clear();
-		for (const [entryKey, entryValue] of value) view.set(entryKey, entryValue);
+		viewMaps.set(key, value);
 	}
 	return true;
 }

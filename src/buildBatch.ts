@@ -49,7 +49,7 @@ export function buildBatch<C extends CollectionsConfig>(
 					id,
 					data: parsed,
 				};
-				const optimisticEvent: StoreMutation = {
+				const optimisticMutation: StoreMutation = {
 					collection: name,
 					op: "insert",
 					id,
@@ -62,9 +62,9 @@ export function buildBatch<C extends CollectionsConfig>(
 					throw new Error(`Record with ID "${id}" already exists`);
 				}
 
-				view.set(id, optimisticEvent.record);
+				view.set(id, optimisticMutation.record);
 				mutations.push(mutation);
-				optimisticMutations.push(optimisticEvent);
+				optimisticMutations.push(optimisticMutation);
 			},
 
 			update(id: string, delta: unknown): void {
@@ -85,7 +85,7 @@ export function buildBatch<C extends CollectionsConfig>(
 					id,
 					data: parsed,
 				};
-				const optimisticEvent: StoreMutation = {
+				const optimisticMutation: StoreMutation = {
 					collection: name,
 					op: "update",
 					id,
@@ -93,9 +93,9 @@ export function buildBatch<C extends CollectionsConfig>(
 					previous: existing,
 				};
 
-				view.set(id, optimisticEvent.record);
+				view.set(id, optimisticMutation.record);
 				mutations.push(mutation);
-				optimisticMutations.push(optimisticEvent);
+				optimisticMutations.push(optimisticMutation);
 			},
 
 			remove(id: string): void {
@@ -110,7 +110,7 @@ export function buildBatch<C extends CollectionsConfig>(
 					op: "remove",
 					id,
 				};
-				const optimisticEvent: StoreMutation = {
+				const optimisticMutation: StoreMutation = {
 					collection: name,
 					op: "remove",
 					id,
@@ -120,7 +120,7 @@ export function buildBatch<C extends CollectionsConfig>(
 
 				view.delete(id);
 				mutations.push(mutation);
-				optimisticMutations.push(optimisticEvent);
+				optimisticMutations.push(optimisticMutation);
 			},
 		};
 	}
