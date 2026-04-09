@@ -4,14 +4,14 @@ import type {
 	CollectionState,
 	QueuedMutation,
 	StoreEngine,
-} from "./internalTypes.ts";
-import { mustGet } from "./mustGet.ts";
+} from "./internal.ts";
 import type {
 	StoreMutation,
 	StorePersister,
 	StoreSubscribeEvent,
 	StoreSubscribeOptions,
 } from "./types.ts";
+import { mustGet } from "./utils.ts";
 
 type PendingBatch = Batch & {
 	resolve: () => void;

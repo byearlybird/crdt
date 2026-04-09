@@ -1,8 +1,8 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { SchemaError } from "./errors.ts";
-import type { Batch, CollectionState, QueuedMutation } from "./internalTypes.ts";
-import { mustGet } from "./mustGet.ts";
+import type { Batch, CollectionState, QueuedMutation } from "./internal.ts";
 import type { CollectionsConfig, StoreBatch, StoreMutation } from "./types.ts";
+import { mustGet } from "./utils.ts";
 
 function mergeDelta(existing: unknown, delta: unknown): unknown {
 	return typeof delta === "function"

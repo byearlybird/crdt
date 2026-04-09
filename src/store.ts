@@ -1,13 +1,12 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
-import { buildBatch } from "./buildBatch.ts";
-import { createStoreEngine } from "./createStoreEngine.ts";
+import { buildBatch } from "./batch.ts";
+import { createStoreEngine } from "./engine.ts";
 import type {
 	CollectionName,
 	CollectionState,
 	StoreEngine,
-} from "./internalTypes.ts";
+} from "./internal.ts";
 import type {
-	CollectionBatch,
 	CollectionConfig,
 	CollectionHandle,
 	CollectionsConfig,
@@ -64,12 +63,6 @@ function createCollectionHandle<
 		return runtime.getCollectionData(name) as ReadonlyMap<string, RecordType>;
 	}
 
-	function getCollectionBatch(
-		batch: StoreBatch<C>,
-	): CollectionBatch<RecordType, InputType> {
-		return batch[name] as CollectionBatch<RecordType, InputType>;
-	}
-
 	return {
 		get data(): ReadonlyMap<string, Readonly<RecordType>> {
 			return getData();
@@ -77,24 +70,20 @@ function createCollectionHandle<
 
 		insert(record: InputType): Promise<void> {
 			return enqueueBatch((batch) => {
-				getCollectionBatch(batch).insert(record);
+				batch[name].insert(record);
 			});
 		},
 
 		update(id: string, delta: Delta): Promise<void> {
 			return enqueueBatch((batch) => {
-				getCollectionBatch(batch).update(id, delta);
+				batch[name].update(id, delta);
 			});
 		},
 
 		remove(id: string): Promise<void> {
 			return enqueueBatch((batch) => {
-				getCollectionBatch(batch).remove(id);
+				batch[name].remove(id);
 			});
-		},
-
-		snapshot(): RecordType[] {
-			return Array.from(getData().values());
 		},
 	};
 }

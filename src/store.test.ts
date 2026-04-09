@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
-import { createStore as baseCreateStore, collection } from "./createStore.ts";
 import { AbortError, DisposedError, SchemaError } from "./errors.ts";
+import { createStore as baseCreateStore, collection } from "./store.ts";
 import type {
 	CollectionsConfig,
 	Store,
@@ -73,45 +73,6 @@ describe("createStore", () => {
 				tasks: taskCollection([makeTask("1")]),
 			});
 			expect(store.tasks.data).toBe(store.tasks.data);
-		});
-
-		test("snapshot returns plain array", () => {
-			const store = createTestStore({
-				tasks: taskCollection([makeTask("1"), makeTask("2")]),
-			});
-			expect(store.tasks.snapshot()).toEqual([makeTask("1"), makeTask("2")]);
-		});
-
-		test("snapshot round-trips through initial", () => {
-			const store = createTestStore({ tasks: taskCollection([makeTask("1")]) });
-			const snap = store.tasks.snapshot();
-			const store2 = createTestStore({
-				tasks: taskCollection(snap),
-			});
-			expect(store2.tasks.snapshot()).toEqual(snap);
-		});
-
-		test("snapshot reflects pending mutations", async () => {
-			let resolveGate!: () => void;
-			const gate = new Promise<void>((r) => {
-				resolveGate = r;
-			});
-			const store = createTestStore(
-				{
-					tasks: taskCollection(),
-				},
-				async () => {
-					await gate;
-				},
-			);
-
-			const promise = store.tasks.insert(makeTask("1"));
-
-			expect(store.tasks.snapshot().length).toBe(1);
-			expect(store.tasks.snapshot()[0]?.id).toBe("1");
-
-			resolveGate();
-			await promise;
 		});
 	});
 
@@ -334,7 +295,7 @@ describe("createStore", () => {
 			await store.tasks.insert({ title: "My task" });
 
 			expect(store.tasks.data.size).toBe(1);
-			const [record] = store.tasks.snapshot();
+			const [record] = store.tasks.data.values();
 			expect(record?.title).toBe("My task");
 			expect(record?.status).toBe("todo");
 			expect(typeof record?.id).toBe("string");
@@ -433,7 +394,7 @@ describe("createStore", () => {
 				tx.tasks.remove("2");
 			});
 
-			expect(direct.tasks.snapshot()).toEqual(batched.tasks.snapshot());
+			expect(direct.tasks.data).toEqual(batched.tasks.data);
 			expect(directEvents).toEqual(batchedEvents);
 		});
 	});
@@ -1336,9 +1297,7 @@ describe("createStore", () => {
 			store.dispose();
 
 			expect(store.tasks.data.size).toBe(0);
-			expect(store.tasks.snapshot()).toEqual([]);
 			expect(store.notes.data.size).toBe(0);
-			expect(store.notes.snapshot()).toEqual([]);
 		});
 
 		test("multiple pending mutations all rejected", async () => {

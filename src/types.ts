@@ -42,7 +42,6 @@ export type CollectionHandle<T extends StoreRecord, TInput = T> = {
 		delta: Partial<Omit<T, "id">> | ((prev: T) => T),
 	): Promise<void>;
 	remove(id: string): Promise<void>;
-	snapshot(): T[];
 };
 
 // --- Batch ---
