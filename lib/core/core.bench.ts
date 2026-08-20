@@ -28,7 +28,7 @@ function createCollection(
 ): CollectionState<StringDocument> {
   const documents: Record<string, AtomizedDocument<StringDocument>> = {};
   const tombstones: Tombstones = {};
-  const stamp = makeStamp(baseTime, 0);
+  const stamp = makeStamp(baseTime, 0, "bench");
 
   for (let i = 0; i < docCount; i++) {
     const id = `doc${i}`;
@@ -46,8 +46,8 @@ function createCollection(
 // Fixtures - Merge Benchmarks
 // ============================================================================
 
-const stamp1 = makeStamp(1000, 0);
-const stamp2 = makeStamp(2000, 0);
+const stamp1 = makeStamp(1000, 0, "bench-a");
+const stamp2 = makeStamp(2000, 0, "bench-b");
 
 // 5 field documents
 const doc5_base = atomize(createDoc(5), stamp1);
@@ -91,7 +91,7 @@ const localEmpty: CollectionState<StringDocument> = { documents: {}, tombstones:
 
 const localPartial = (() => {
   const documents: Record<string, AtomizedDocument<StringDocument>> = {};
-  const stamp = makeStamp(1000, 0);
+  const stamp = makeStamp(1000, 0, "bench-a");
   for (let i = 0; i < 2500; i++) {
     documents[`doc${i}`] = atomize(createDoc(10), stamp);
   }
@@ -100,7 +100,7 @@ const localPartial = (() => {
 
 const incomingPartial = (() => {
   const documents: Record<string, AtomizedDocument<StringDocument>> = {};
-  const stamp = makeStamp(2000, 0);
+  const stamp = makeStamp(2000, 0, "bench-b");
   for (let i = 2500; i < 5000; i++) {
     documents[`doc${i}`] = atomize(createDoc(10), stamp);
   }

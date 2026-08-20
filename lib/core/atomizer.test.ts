@@ -3,7 +3,7 @@ import { makeStamp } from "./clock";
 import { KEYS } from "./types";
 import { isAtom, pack, unpack } from "./atomizer";
 
-const t = makeStamp(1000, 0);
+const t = makeStamp(1000, 0, "test");
 
 describe("pack", () => {
   test("creates atom with ~val and ~ts", () => {

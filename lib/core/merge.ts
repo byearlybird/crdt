@@ -2,6 +2,7 @@ import { KEYS } from "./types";
 import type { Atom, AtomizedDocument, Document, CollectionState } from "./types";
 import { mergeTombstones } from "./tombstone";
 import { isAtom } from "./atomizer";
+import { canonicalStringify } from "./json";
 
 /** Merges incoming doc fields into local. Adds new keys from incoming; LWW on conflicts. */
 export function mergeDocs<T extends Document>(
@@ -28,6 +29,11 @@ export function mergeDocs<T extends Document>(
       if (incomingAtom[KEYS.TS] > localAtom[KEYS.TS]) {
         merged[key] = incomingAtom;
         hasChanges = true;
+      } else if (
+        incomingAtom[KEYS.TS] === localAtom[KEYS.TS] &&
+        canonicalStringify(incomingAtom[KEYS.VAL]) !== canonicalStringify(localAtom[KEYS.VAL])
+      ) {
+        throw new Error(`Conflicting values for field "${key}" have the same stamp`);
       }
     }
   }

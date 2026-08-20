@@ -1,5 +1,5 @@
 import { isAtom } from "./atomizer";
-import type { Clock, Stamp } from "./clock";
+import type { Stamp } from "./clock";
 import type { Tombstones } from "./tombstone";
 
 // CONSTANTS
@@ -35,8 +35,10 @@ export type CollectionState<T extends Document> = {
   tombstones: Tombstones;
 };
 
+export const STORE_STATE_VERSION = 1 as const;
+
 export type StoreState = {
-  clock: Clock;
+  version: typeof STORE_STATE_VERSION;
   collections: Record<string, CollectionState<Document>>;
 };
 

@@ -49,9 +49,10 @@ export type CollectionDef<
  *
  * @example
  * ```ts
- * const store = createStore({
- *   users: define(userSchema, (data) => data.id),
- * });
+ * const store = createStore(
+ *   { users: define(userSchema, (data) => data.id) },
+ *   { replicaId: "device-a" },
+ * );
  * ```
  */
 export function define<S extends AnyObject, Id extends string = string>(

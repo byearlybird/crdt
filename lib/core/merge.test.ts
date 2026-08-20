@@ -3,9 +3,9 @@ import { pack } from "./atomizer";
 import { mergeDocs, mergeCollections } from "./merge";
 import { makeStamp } from "./clock";
 
-const t1 = makeStamp(1000, 0);
-const t15 = makeStamp(1500, 0);
-const t2 = makeStamp(2000, 0);
+const t1 = makeStamp(1000, 0, "test");
+const t15 = makeStamp(1500, 0, "test");
+const t2 = makeStamp(2000, 0, "test");
 
 describe("mergeDocs", () => {
   test("adds missing keys from incoming", () => {
@@ -55,14 +55,23 @@ describe("mergeDocs", () => {
     expect(result).toEqual({ a: pack(2, t2) });
   });
 
+  test("rejects conflicting values with the same stamp", () => {
+    expect(() => mergeDocs({ name: pack("Alice", t1) }, { name: pack("Bob", t1) })).toThrow(
+      'Conflicting values for field "name" have the same stamp',
+    );
+  });
+
   test("is commutative, associative, and idempotent", () => {
+    type Person = { name?: string; city?: string; active?: boolean };
     const a = { name: pack("Alice", t1), city: pack("Austin", t1) };
     const b = { name: pack("Alicia", t2) };
     const c = { city: pack("Chicago", t15), active: pack(true, t2) };
 
-    expect(mergeDocs(a, b)).toEqual(mergeDocs(b, a));
-    expect(mergeDocs(mergeDocs(a, b), c)).toEqual(mergeDocs(a, mergeDocs(b, c)));
-    expect(mergeDocs(a, a)).toEqual(a);
+    expect(mergeDocs<Person>(a, b)).toEqual(mergeDocs<Person>(b, a));
+    expect(mergeDocs<Person>(mergeDocs<Person>(a, b), c)).toEqual(
+      mergeDocs<Person>(a, mergeDocs<Person>(b, c)),
+    );
+    expect(mergeDocs<Person>(a, a)).toEqual(a);
   });
 });
 

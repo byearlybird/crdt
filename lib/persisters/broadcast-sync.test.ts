@@ -95,7 +95,7 @@ describe("BroadcastSync", () => {
     });
 
     const state: StoreState = {
-      clock: { ms: 1000, seq: 0 },
+      version: 1,
       collections: {},
     };
 
@@ -120,7 +120,7 @@ describe("BroadcastSync", () => {
     });
 
     const state: StoreState = {
-      clock: { ms: 1000, seq: 0 },
+      version: 1,
       collections: {},
     };
 
@@ -178,7 +178,7 @@ describe("BroadcastSync", () => {
     sync2.close();
 
     const state: StoreState = {
-      clock: { ms: 1000, seq: 0 },
+      version: 1,
       collections: {},
     };
 
@@ -205,7 +205,7 @@ describe("BroadcastSync", () => {
     });
 
     const state: StoreState = {
-      clock: { ms: 1000, seq: 0 },
+      version: 1,
       collections: {},
     };
 
@@ -229,7 +229,7 @@ describe("BroadcastSync", () => {
     });
 
     const state: StoreState = {
-      clock: { ms: 1000, seq: 0 },
+      version: 1,
       collections: {},
     };
 

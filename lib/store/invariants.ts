@@ -11,3 +11,9 @@ export function assertDocumentIdUnchanged(currentId: string, nextId: string): vo
     throw new Error(`Cannot change document ID from "${currentId}" to "${nextId}"`);
   }
 }
+
+export function assertSafeRecordKey(key: string, kind: string): void {
+  if (key === "__proto__") {
+    throw new Error(`Unsafe ${kind}: "${key}"`);
+  }
+}

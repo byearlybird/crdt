@@ -3,7 +3,7 @@ import { pack, unpack } from "./atomizer";
 import { makeStamp } from "./clock";
 import { createReadLens } from "./lens";
 
-const stamp = makeStamp(1000, 0);
+const stamp = makeStamp(1000, 0, "test");
 
 describe("createReadLens", () => {
   test("unwraps atoms and returns values", () => {

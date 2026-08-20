@@ -1,85 +1,67 @@
 import { describe, expect, test } from "bun:test";
-import { advanceClock, asStamp, makeStamp } from "./clock";
+import { advanceClock, asStamp, createClock, makeStamp, parseStamp } from "./clock";
 
 describe("advanceClock", () => {
-  test("with greater ms updates ms and resets seq", () => {
-    const current = { ms: 1000, seq: 5 };
-    const next = { ms: 2000, seq: 3 };
-    const result = advanceClock(current, next);
-
-    expect(result).toEqual({ ms: 2000, seq: 3 });
-  });
-
-  test("with same ms advances seq", () => {
-    const current = { ms: 1000, seq: 5 };
-    let result = advanceClock(current, { ms: 1000, seq: 3 });
-    expect(result).toEqual({ ms: 1000, seq: 6 });
-
-    result = advanceClock(result, { ms: 1000, seq: 10 });
-    expect(result).toEqual({ ms: 1000, seq: 11 });
-  });
-
-  test("with smaller ms handles clock going backward by incrementing seq", () => {
-    const current = { ms: 1000, seq: 5 };
-    const next = { ms: 500, seq: 10 };
-    const result = advanceClock(current, next);
-
-    expect(result).toEqual({ ms: 1000, seq: 6 });
-  });
-
-  test("handles zero initial state", () => {
-    const current = { ms: 0, seq: 0 };
-    const next = { ms: 1000, seq: 5 };
-    const result = advanceClock(current, next);
-
-    expect(result).toEqual({ ms: 1000, seq: 5 });
+  test("advances against greater, equal, and smaller wall times", () => {
+    expect(advanceClock({ ms: 1000, seq: 5 }, { ms: 2000, seq: 3 })).toEqual({
+      ms: 2000,
+      seq: 3,
+    });
+    expect(advanceClock({ ms: 1000, seq: 5 }, { ms: 1000, seq: 10 })).toEqual({
+      ms: 1000,
+      seq: 11,
+    });
+    expect(advanceClock({ ms: 1000, seq: 5 }, { ms: 500, seq: 10 })).toEqual({
+      ms: 1000,
+      seq: 6,
+    });
   });
 });
 
 describe("makeStamp", () => {
-  test("generates stamp with correct length", () => {
-    const stamp = makeStamp(1000000, 42);
-    expect(stamp).toHaveLength(24);
+  test("encodes time, sequence, and stable replica identity", () => {
+    expect(String(makeStamp(255, 15, "device-a"))).toBe("0000000000ff@00000f@device-a");
+    expect(makeStamp(255, 15, "device-a")).toBe(makeStamp(255, 15, "device-a"));
+    expect(makeStamp(255, 15, "device-a")).not.toBe(makeStamp(255, 15, "device-b"));
   });
 
-  test("generates different stamps due to random nonce", () => {
-    const stamp1 = makeStamp(1000000, 42);
-    const stamp2 = makeStamp(1000000, 42);
+  test("rejects invalid components", () => {
+    expect(() => makeStamp(-1, 0, "device-a")).toThrow(RangeError);
+    expect(() => makeStamp(0, -1, "device-a")).toThrow(RangeError);
+    expect(() => makeStamp(0, 0, "device a")).toThrow("Invalid replica ID");
+  });
+});
 
-    expect(stamp1).not.toBe(stamp2);
+describe("createClock", () => {
+  test("ticks monotonically when wall time does not advance", () => {
+    const clock = createClock("device-a", { now: () => 1000 });
+
+    expect(parseStamp(clock.tick())).toMatchObject({ ms: 1000, seq: 0 });
+    expect(parseStamp(clock.tick())).toMatchObject({ ms: 1000, seq: 1 });
   });
 
-  test("encodes values in hex format", () => {
-    const stamp = makeStamp(255, 15);
-    expect(stamp).toMatch(/^[0-9a-f]{24}$/);
+  test("observes remote time before issuing another local stamp", () => {
+    const clock = createClock("device-a", { now: () => 1000 });
+    clock.observe(makeStamp(2000, 7, "device-b"));
+
+    const next = clock.tick();
+
+    expect(parseStamp(next)).toEqual({ ms: 2000, seq: 8, replicaId: "device-a" });
+  });
+
+  test("uses replica identity as a deterministic concurrent tie-breaker", () => {
+    const a = createClock("device-a", { now: () => 1000 }).tick();
+    const b = createClock("device-b", { now: () => 1000 }).tick();
+
+    expect(a < b).toBe(true);
   });
 });
 
 describe("asStamp", () => {
-  test("accepts valid 24-character hex string", () => {
-    const valid = "0000000003e8000000abcdef";
-    expect(() => asStamp(valid)).not.toThrow();
+  test("validates untrusted stamp strings", () => {
+    const valid = "0000000003e8@000000@device-a";
     expect(String(asStamp(valid))).toBe(valid);
-  });
-
-  test("accepts stamps created by makeStamp", () => {
-    const stamp = makeStamp(1000, 0);
-    expect(() => asStamp(stamp)).not.toThrow();
-  });
-
-  test("throws on wrong length", () => {
-    expect(() => asStamp("abc")).toThrow("Invalid stamp: expected 24 hex characters");
-    expect(() => asStamp("0000000003e8000000abcdef00")).toThrow(
-      "Invalid stamp: expected 24 hex characters",
-    );
-  });
-
-  test("throws on non-hex characters", () => {
-    expect(() => asStamp("0000000003e8000000abcdeg")).toThrow(
-      "Invalid stamp: expected 24 hex characters",
-    );
-    expect(() => asStamp("0000000003e8000000abcde!")).toThrow(
-      "Invalid stamp: expected 24 hex characters",
-    );
+    expect(() => asStamp("abc")).toThrow("Invalid stamp");
+    expect(() => asStamp("0000000003e8@000000@device a")).toThrow("Invalid stamp");
   });
 });

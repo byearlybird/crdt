@@ -44,9 +44,9 @@ afterEach(() => {
 describe("IdbPersister", () => {
   test("loads state from IndexedDB on init", async () => {
     const store = createProfileStore();
-    const stamp = makeStamp(1000, 0);
+    const stamp = makeStamp(1000, 0, "test");
     const savedState: StoreState = {
-      clock: { ms: 1000, seq: 0 },
+      version: 1,
       collections: {
         users: {
           documents: {
@@ -384,9 +384,9 @@ describe("IdbPersister", () => {
 
   test("does not save on initial load", async () => {
     const store = createProfileStore();
-    const stamp = makeStamp(1000, 0);
+    const stamp = makeStamp(1000, 0, "test");
     const savedState: StoreState = {
-      clock: { ms: 1000, seq: 0 },
+      version: 1,
       collections: {
         users: {
           documents: {
@@ -427,9 +427,9 @@ describe("IdbPersister", () => {
 
   test("uses custom serialize and deserialize methods", async () => {
     const store = createProfileStore();
-    const stamp = makeStamp(1000, 0);
+    const stamp = makeStamp(1000, 0, "test");
     const savedState: StoreState = {
-      clock: { ms: 1000, seq: 0 },
+      version: 1,
       collections: {
         users: {
           documents: {
@@ -509,9 +509,9 @@ describe("IdbPersister", () => {
 
   test("uses custom serialize with default deserialize", async () => {
     const store = createProfileStore();
-    const stamp = makeStamp(1000, 0);
+    const stamp = makeStamp(1000, 0, "test");
     const savedState: StoreState = {
-      clock: { ms: 1000, seq: 0 },
+      version: 1,
       collections: {
         users: {
           documents: {
@@ -578,9 +578,9 @@ describe("IdbPersister", () => {
 
   test("uses custom deserialize with default serialize", async () => {
     const store = createProfileStore();
-    const stamp = makeStamp(1000, 0);
+    const stamp = makeStamp(1000, 0, "test");
     const savedState: StoreState = {
-      clock: { ms: 1000, seq: 0 },
+      version: 1,
       collections: {
         users: {
           documents: {

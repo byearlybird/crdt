@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { makeStamp } from "./clock";
 import { isDeleted, mergeTombstones, type Tombstones } from "./tombstone";
 
-const t1 = makeStamp(1000, 0);
-const t2 = makeStamp(2000, 0);
+const t1 = makeStamp(1000, 0, "test");
+const t2 = makeStamp(2000, 0, "test");
 
 describe("isDeleted", () => {
   test("returns true when id is present in tombstones", () => {

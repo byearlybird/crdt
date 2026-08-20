@@ -2,10 +2,7 @@
 
 Conflict-free replicated state for JavaScript. Bring your own reactivity.
 
-Starling is a CRDT (conflict-free replicated data type) library that provides automatic conflict resolution for distributed data. It manages state with Last-Write-Wins semantics using hybrid logical clocks, giving you a solid foundation for building local-first, collaborative applications.
-
-> [!IMPORTANT]
-> This library is being refocused as a primitives-only foundation. State management, persistence, and reactivity are intentionally out of scope — those concerns belong to the application layer. Active development of the new primitives is on the [`crdt`](https://github.com/byearlybird/crdt/tree/crdt) branch, published as [`@byearlybird/crdt`](https://www.npmjs.com/package/@byearlybird/crdt).
+Starling is a CRDT (conflict-free replicated data type) store for distributed data. It resolves concurrent top-level field changes with Last-Write-Wins semantics and a replica-aware hybrid logical clock, while leaving persistence and UI reactivity to adapters.
 
 ## Installation
 
@@ -30,9 +27,12 @@ const userSchema = z.object({
   name: z.string(),
 });
 
-const store = createStore({
-  users: define(userSchema, (data) => data.id),
-});
+const store = createStore(
+  {
+    users: define(userSchema, (data) => data.id),
+  },
+  { replicaId: "device-a" },
+);
 
 store.put("users", { id: "1", name: "Alice" });
 const user = store.get("users", "1"); // { id: "1", name: "Alice" }
@@ -41,6 +41,7 @@ const user = store.get("users", "1"); // { id: "1", name: "Alice" }
 ## Features
 
 - **CRDT-based**: Automatic conflict resolution with Last-Write-Wins semantics
+- **Replica-aware**: Stable replica identity provides deterministic concurrent ordering
 - **Fast and synchronous**: All operations are in-memory and synchronous
 - **Framework agnostic**: Works with React, Vue, Svelte, or vanilla JS
 - **Type-safe**: Full TypeScript support with type inference
@@ -58,28 +59,33 @@ A store holds one or more collections. Each collection has a schema that defines
 import { createStore, define } from "@byearlybird/starling";
 import { z } from "zod";
 
-const store = createStore({
-  users: define(
-    z.object({
-      id: z.string(),
-      name: z.string(),
-      email: z.string().optional(),
-    }),
-    (data) => data.id,
-  ),
-  notes: define(
-    z.object({
-      id: z.string(),
-      content: z.string(),
-    }),
-    (data) => data.id,
-  ),
-});
+const store = createStore(
+  {
+    users: define(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        email: z.string().optional(),
+      }),
+      (data) => data.id,
+    ),
+    notes: define(
+      z.object({
+        id: z.string(),
+        content: z.string(),
+      }),
+      (data) => data.id,
+    ),
+  },
+  { replicaId: "device-a" },
+);
 ```
+
+The replica ID must be stable for a persisted installation and unique among replicas that sync.
 
 ### Adding Documents
 
-Add new items to a collection using `put()`:
+Add or update items using `put()`. It updates fields produced by the schema; omitted fields carry no deletion intent and remain unchanged:
 
 ```typescript
 store.put("users", {
@@ -174,6 +180,8 @@ store.merge(remoteSnapshot);
 ```
 
 Starling automatically resolves conflicts. If the same field was changed in both places, it keeps the change with the newer timestamp (Last-Write-Wins).
+
+Snapshots are versioned and validated during `merge()`. Store values must be JSON-compatible.
 
 ## Reactivity Integration
 
@@ -270,27 +278,27 @@ const schema = type({ id: "string", name: "string" });
 
 ### Main Exports
 
-- `createStore(config)` - Creates a new store with collections
+- `createStore(config, { replicaId })` - Creates a new store with a stable replica identity
 - `define(schema, getId)` - Defines a validated collection
 
 ### Store Methods
 
 - `get(collection, id)` - Get a document by ID from a collection
 - `list(collection)` - Get all documents as an array from a collection
-- `put(collection, data)` - Insert or replace an active document (throws if the ID was deleted)
-- `patch(collection, id, data)` - Partially update an existing document (cannot change its ID)
+- `put(collection, data)` - Upsert schema-produced fields on an active document
+- `patch(collection, id, data)` - Update top-level fields on an existing document
 - `remove(collection, id)` - Remove a document
 - `transact(callback)` - Execute synchronous operations atomically
 - `subscribe(callback)` - Subscribe to all collection changes
-- `getState()` - Get current store state as a snapshot
-- `merge(snapshot)` - Merge a snapshot into the store
+- `getState()` - Get an ownership-safe, versioned snapshot
+- `merge(snapshot)` - Validate and merge an untrusted snapshot
 
 For full type definitions, see the TypeScript types exported from the package.
 
 ## Package structure
 
-- **`lib/core/`** – CRDT primitives: hybrid logical clock, per-field atoms (LWW), tombstones, and document/collection merging.
-- **`lib/store/`** – Store API with collections, batching, queries, and change subscriptions.
+- **`lib/core/`** – Internal CRDT primitives: replica-aware clocks, field atoms, tombstones, and merge rules.
+- **`lib/store/`** – Public Store API plus the pure change/merge kernel.
 - **`lib/persisters/`** – IndexedDB persistence and cross-tab syncing.
 - **`lib/emitter/`** – Internal change event handling.
 

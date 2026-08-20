@@ -1,24 +1,33 @@
 import {
-  advanceClock,
-  makeStamp,
+  STORE_STATE_VERSION,
   atomize,
-  createReadLens,
-  mergeDocs,
-  type CollectionState,
-  type StoreState,
-  type Document,
-  type Stamp,
+  createClock,
   type AtomizedDocument,
+  type Clock,
+  type CollectionState,
+  type Document,
+  type StoreState,
 } from "../core";
 import { Emitter } from "../emitter";
+import {
+  assertDocumentIdUnchanged,
+  assertDocumentNotDeleted,
+  assertSafeRecordKey,
+} from "./invariants";
+import { applyChange, changedCollections, mergeStoreStates } from "./kernel";
+import { doGet, doList } from "./operations";
 import type { CollectionName, DocType, IdType, InputType, StoreConfig } from "./schema";
 import { validate } from "./schema";
+import { parseStoreState } from "./state";
 import type { StoreChangeEvent } from "./types";
-import { doGet, doList, doPatch, doPut, doRemove, mergeState } from "./operations";
-import { assertDocumentIdUnchanged, assertDocumentNotDeleted } from "./invariants";
 
 export type ListOptions<T> = {
   where?: (doc: T) => boolean;
+};
+
+export type StoreOptions = {
+  replicaId: string;
+  now?: () => number;
 };
 
 export type TransactionAPI<T extends StoreConfig> = {
@@ -39,71 +48,51 @@ export type TransactionAPI<T extends StoreConfig> = {
 type SynchronousCallback<T extends StoreConfig, R> = ((tx: TransactionAPI<T>) => R) &
   ([R] extends [never] ? unknown : R extends PromiseLike<unknown> ? never : unknown);
 
+type MutationResult<T> = {
+  state: StoreState;
+  value: T;
+};
+
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
   if ((typeof value !== "object" && typeof value !== "function") || value === null) return false;
   return "then" in value && typeof value.then === "function";
 }
 
 export class Store<T extends StoreConfig> {
+  #clock: Clock;
   #config: T;
-  #emitter: Emitter<StoreChangeEvent<T>>;
+  #emitter = new Emitter<StoreChangeEvent<T>>();
   #state: StoreState;
 
-  constructor(config: T) {
+  constructor(config: T, options: StoreOptions) {
     this.#config = config;
-    this.#emitter = new Emitter<StoreChangeEvent<T>>();
+    this.#clock = createClock(options.replicaId, options.now ? { now: options.now } : {});
     this.#state = {
-      clock: { ms: Date.now(), seq: 0 },
+      version: STORE_STATE_VERSION,
       collections: {},
     };
 
-    // Initialize collections
     for (const collectionName of Object.keys(config) as CollectionName<T>[]) {
-      this.#state.collections[collectionName] = {
-        documents: {},
-        tombstones: {},
-      };
+      assertSafeRecordKey(collectionName, "collection name");
+      this.#state.collections[collectionName] = { documents: {}, tombstones: {} };
     }
-  }
-
-  #getNextStamp(): Stamp {
-    this.#state.clock = advanceClock(this.#state.clock, { ms: Date.now(), seq: 0 });
-    return makeStamp(this.#state.clock.ms, this.#state.clock.seq);
-  }
-
-  #getCollection<N extends CollectionName<T>>(collection: N): CollectionState<Document> {
-    if (!(collection in this.#config)) {
-      throw new Error(`Collection "${collection}" not found`);
-    }
-    return this.#state.collections[collection]!;
   }
 
   get<N extends CollectionName<T>>(collection: N, id: IdType<T[N]>): DocType<T[N]> | undefined {
-    const col = this.#getCollection(collection);
-    return doGet(col.documents, col.tombstones, id);
+    return this.#getFrom(this.#state, collection, id);
   }
 
   list<N extends CollectionName<T>>(
     collection: N,
     options?: ListOptions<DocType<T[N]>>,
   ): DocType<T[N]>[] {
-    const col = this.#getCollection(collection);
-    return doList(col.documents, col.tombstones, options?.where);
+    return this.#listFrom(this.#state, collection, options);
   }
 
   put<N extends CollectionName<T>>(collection: N, data: InputType<T[N]>): DocType<T[N]> {
-    const col = this.#getCollection(collection);
-    const collectionConfig = this.#config[collection]!;
-    const result = doPut(
-      col.documents,
-      col.tombstones,
-      data as Document,
-      this.#getNextStamp(),
-      (d: unknown) => validate(collectionConfig.schema, d),
-      (d: DocType<T[typeof collection]>) => collectionConfig.getId(d),
-    );
-    this.#emitter.emit({ [collection]: true } as StoreChangeEvent<T>);
-    return result;
+    const result = this.#putInto(this.#state, collection, data);
+    this.#commit(result.state);
+    return result.value;
   }
 
   patch<N extends CollectionName<T>>(
@@ -111,24 +100,13 @@ export class Store<T extends StoreConfig> {
     id: IdType<T[N]>,
     data: Partial<DocType<T[N]>>,
   ): DocType<T[N]> {
-    const col = this.#getCollection(collection);
-    const collectionConfig = this.#config[collection]!;
-    const result = doPatch(
-      col.documents,
-      id,
-      data,
-      this.#getNextStamp(),
-      (d: unknown) => validate(collectionConfig.schema, d),
-      (d: DocType<T[typeof collection]>) => collectionConfig.getId(d),
-    );
-    this.#emitter.emit({ [collection]: true } as StoreChangeEvent<T>);
-    return result;
+    const result = this.#patchInto(this.#state, collection, id, data);
+    this.#commit(result.state);
+    return result.value;
   }
 
   remove<N extends CollectionName<T>>(collection: N, id: IdType<T[N]>): void {
-    const col = this.#getCollection(collection);
-    doRemove(col.documents, col.tombstones, id, this.#getNextStamp());
-    this.#emitter.emit({ [collection]: true } as StoreChangeEvent<T>);
+    this.#commit(this.#removeFrom(this.#state, collection, id));
   }
 
   subscribe(callback: (event: StoreChangeEvent<T>) => void): () => void {
@@ -136,186 +114,166 @@ export class Store<T extends StoreConfig> {
   }
 
   getState(): StoreState {
-    return { ...this.#state };
+    return structuredClone(this.#state);
   }
 
-  merge(snapshot: StoreState): StoreChangeEvent<T> {
-    const diff = mergeState(this.#state, snapshot, this.#config);
-    if (Object.keys(diff).length > 0) {
-      this.#emitter.emit(diff);
-    }
-    return diff;
+  merge(input: unknown): StoreChangeEvent<T> {
+    const snapshot = parseStoreState(input, new Set(Object.keys(this.#config)));
+    this.#observeSnapshot(snapshot);
+    return this.#commit(mergeStoreStates(this.#state, snapshot));
   }
 
   transact<R>(callback: SynchronousCallback<T, R>): R {
-    // Track document-level modifications per collection
-    type CollectionModifications = {
-      modifiedDocs: Record<string, AtomizedDocument<Document>>;
-      modifiedTombstones: Set<string>;
-    };
-
-    const modifications: Record<string, CollectionModifications> = {};
-    const event = {} as StoreChangeEvent<T>;
-
-    // Helper to initialize modification tracking for a collection
-    const ensureModifications = (name: string): CollectionModifications => {
-      if (!(name in this.#config)) {
-        throw new Error(`Collection "${name}" not found`);
-      }
-      if (!modifications[name]) {
-        modifications[name] = {
-          modifiedDocs: {},
-          modifiedTombstones: new Set(),
-        };
-      }
-      return modifications[name]!;
-    };
-
-    // Create transaction API
+    let stagedState = this.#state;
     const tx: TransactionAPI<T> = {
-      get: (collection, id) => {
-        // Validate collection exists
-        if (!(collection in this.#config)) {
-          throw new Error(`Collection "${collection}" not found`);
-        }
-
-        // Check modifications first for uncommitted writes
-        const mods = modifications[collection];
-        if (mods) {
-          if (mods.modifiedDocs[id]) {
-            return createReadLens(mods.modifiedDocs[id]!);
-          }
-          if (mods.modifiedTombstones.has(id)) {
-            return undefined; // Deleted in transaction
-          }
-        }
-        // Fallback to main state
-        const col = this.#state.collections[collection]!;
-        return doGet(col.documents, col.tombstones, id);
-      },
-
-      list: (collection, options) => {
-        // Validate collection exists
-        if (!(collection in this.#config)) {
-          throw new Error(`Collection "${collection}" not found`);
-        }
-
-        const col = this.#state.collections[collection]!;
-        const mods = modifications[collection];
-        const results: DocType<T[typeof collection]>[] = [];
-
-        // Collect all IDs to process
-        const allIds = new Set<string>();
-        for (const id in col.documents) allIds.add(id);
-        if (mods) {
-          for (const id in mods.modifiedDocs) allIds.add(id);
-        }
-
-        // Build result list with filtering
-        for (const id of allIds) {
-          // Skip if tombstoned
-          if (mods?.modifiedTombstones.has(id)) continue;
-          if (col.tombstones[id]) continue;
-
-          // Use modified doc if available, otherwise main state
-          const doc = mods?.modifiedDocs[id] ?? col.documents[id];
-          if (doc) {
-            const plainDoc = createReadLens(doc);
-            if (!options?.where || options.where(plainDoc)) {
-              results.push(plainDoc);
-            }
-          }
-        }
-
-        return results;
-      },
-
+      get: (collection, id) => this.#getFrom(stagedState, collection, id),
+      list: (collection, options) => this.#listFrom(stagedState, collection, options),
       put: (collection, data) => {
-        const mods = ensureModifications(collection);
-        const collectionConfig = this.#config[collection]!;
-        const col = this.#state.collections[collection]!;
-
-        // Validate and extract ID
-        const validated = validate(collectionConfig.schema, data);
-        const id = collectionConfig.getId(validated);
-        assertDocumentNotDeleted(col.tombstones, id);
-
-        mods.modifiedTombstones.delete(id);
-
-        // Create new atomized document
-        mods.modifiedDocs[id] = atomize(validated, this.#getNextStamp());
-        event[collection] = true;
-        return createReadLens(mods.modifiedDocs[id]!);
+        const result = this.#putInto(stagedState, collection, data);
+        stagedState = result.state;
+        return result.value;
       },
-
       patch: (collection, id, data) => {
-        const mods = ensureModifications(collection);
-        const collectionConfig = this.#config[collection]!;
-        const col = this.#state.collections[collection]!;
-
-        // Get current document (from modifications or main state)
-        const current = mods.modifiedDocs[id] ?? col.documents[id];
-        if (!current) {
-          throw new Error(`Cannot patch non-existent document "${id}"`);
-        }
-
-        // Apply patch using field-level merge
-        const changes = atomize(data, this.#getNextStamp()) as Partial<
-          AtomizedDocument<DocType<T[typeof collection]>>
-        >;
-        const merged = mergeDocs(current, changes);
-
-        // Validate merged result
-        const plain = createReadLens(merged);
-        const validated = validate(collectionConfig.schema, plain);
-        assertDocumentIdUnchanged(id, collectionConfig.getId(validated));
-
-        mods.modifiedDocs[id] = merged;
-        event[collection] = true;
-        return plain;
+        const result = this.#patchInto(stagedState, collection, id, data);
+        stagedState = result.state;
+        return result.value;
       },
-
       remove: (collection, id) => {
-        const mods = ensureModifications(collection);
-        event[collection] = true;
-
-        mods.modifiedTombstones.add(id);
-        delete mods.modifiedDocs[id]; // Remove if was newly created
+        stagedState = this.#removeFrom(stagedState, collection, id);
       },
     };
 
-    // Execute callback
     const result = callback(tx);
     if (isPromiseLike(result)) {
       void Promise.resolve(result).catch(() => undefined);
       throw new TypeError("Transaction callbacks must be synchronous");
     }
 
-    // Commit: merge modifications into main state
-    for (const [name, mods] of Object.entries(modifications)) {
-      const col = this.#state.collections[name]!;
-
-      // Merge modified documents
-      for (const [id, doc] of Object.entries(mods.modifiedDocs)) {
-        col.documents[id] = doc;
-      }
-
-      // Apply tombstones
-      for (const id of mods.modifiedTombstones) {
-        col.tombstones[id] = this.#getNextStamp();
-        delete col.documents[id];
-      }
-    }
-
-    // Emit event (only for mutated collections)
-    if (Object.keys(event).length > 0) {
-      this.#emitter.emit(event);
-    }
-
+    this.#commit(stagedState);
     return result;
+  }
+
+  #getFrom<N extends CollectionName<T>>(
+    state: StoreState,
+    collection: N,
+    id: IdType<T[N]>,
+  ): DocType<T[N]> | undefined {
+    const current = this.#getCollectionFrom(state, collection);
+    return doGet(current.documents, current.tombstones, id) as DocType<T[N]> | undefined;
+  }
+
+  #listFrom<N extends CollectionName<T>>(
+    state: StoreState,
+    collection: N,
+    options?: ListOptions<DocType<T[N]>>,
+  ): DocType<T[N]>[] {
+    const current = this.#getCollectionFrom(state, collection);
+    return doList(
+      current.documents,
+      current.tombstones,
+      options?.where as ((doc: Document) => boolean) | undefined,
+    ) as DocType<T[N]>[];
+  }
+
+  #putInto<N extends CollectionName<T>>(
+    state: StoreState,
+    collection: N,
+    data: InputType<T[N]>,
+  ): MutationResult<DocType<T[N]>> {
+    const current = this.#getCollectionFrom(state, collection);
+    const collectionConfig = this.#config[collection]!;
+    const validated = validate(collectionConfig.schema, data) as DocType<T[N]>;
+    const id = collectionConfig.getId(validated);
+    assertSafeRecordKey(id, "document ID");
+    for (const field of Object.keys(validated)) assertSafeRecordKey(field, "field name");
+    assertDocumentNotDeleted(current.tombstones, id);
+
+    const nextState = applyChange(state, {
+      type: "write",
+      collection,
+      id,
+      fields: atomize(validated as Document, this.#clock.tick()) as AtomizedDocument<Document>,
+    });
+    const value = this.#getFrom(nextState, collection, id as IdType<T[N]>)!;
+    const merged = validate(collectionConfig.schema, value) as DocType<T[N]>;
+    assertDocumentIdUnchanged(id, collectionConfig.getId(merged));
+    return { state: nextState, value };
+  }
+
+  #patchInto<N extends CollectionName<T>>(
+    state: StoreState,
+    collection: N,
+    id: IdType<T[N]>,
+    data: Partial<DocType<T[N]>>,
+  ): MutationResult<DocType<T[N]>> {
+    assertSafeRecordKey(id, "document ID");
+    for (const field of Object.keys(data)) assertSafeRecordKey(field, "field name");
+    const current = this.#getCollectionFrom(state, collection);
+    if (!current.documents[id]) {
+      throw new Error(`Cannot patch non-existent document "${id}"`);
+    }
+
+    const nextState = applyChange(state, {
+      type: "write",
+      collection,
+      id,
+      fields: atomize(data as Document, this.#clock.tick()),
+    });
+    const value = this.#getFrom(nextState, collection, id)!;
+    const collectionConfig = this.#config[collection]!;
+    const validated = validate(collectionConfig.schema, value) as DocType<T[N]>;
+    assertDocumentIdUnchanged(id, collectionConfig.getId(validated));
+    return { state: nextState, value };
+  }
+
+  #removeFrom<N extends CollectionName<T>>(
+    state: StoreState,
+    collection: N,
+    id: IdType<T[N]>,
+  ): StoreState {
+    assertSafeRecordKey(id, "document ID");
+    this.#getCollectionFrom(state, collection);
+    return applyChange(state, {
+      type: "remove",
+      collection,
+      id,
+      stamp: this.#clock.tick(),
+    });
+  }
+
+  #getCollectionFrom<N extends CollectionName<T>>(
+    state: StoreState,
+    collection: N,
+  ): CollectionState<Document> {
+    if (!(collection in this.#config)) {
+      throw new Error(`Collection "${collection}" not found`);
+    }
+    return state.collections[collection]!;
+  }
+
+  #commit(nextState: StoreState): StoreChangeEvent<T> {
+    const event = {} as StoreChangeEvent<T>;
+    for (const collection of changedCollections(this.#state, nextState)) {
+      if (collection in this.#config) {
+        (event as Record<string, true>)[collection] = true;
+      }
+    }
+
+    this.#state = nextState;
+    if (Object.keys(event).length > 0) this.#emitter.emit(event);
+    return event;
+  }
+
+  #observeSnapshot(snapshot: StoreState): void {
+    for (const collection of Object.values(snapshot.collections)) {
+      for (const document of Object.values(collection.documents)) {
+        for (const atom of Object.values(document)) this.#clock.observe(atom["~ts"]);
+      }
+      for (const stamp of Object.values(collection.tombstones)) this.#clock.observe(stamp);
+    }
   }
 }
 
-export function createStore<T extends StoreConfig>(config: T): Store<T> {
-  return new Store(config);
+export function createStore<T extends StoreConfig>(config: T, options: StoreOptions): Store<T> {
+  return new Store(config, options);
 }

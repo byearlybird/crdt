@@ -194,13 +194,24 @@ describe("createStore", () => {
 
     expect(changes).toContain("users");
   });
+
+  test("rejects schema outputs that are not JSON-compatible", () => {
+    const store = createStore(
+      {
+        items: define(z.object({ id: z.string(), value: z.any() }), (item) => item.id),
+      },
+      { replicaId: "test" },
+    );
+
+    expect(() => store.put("items", { id: "1", value: new Date() })).toThrow("Invalid JSON object");
+  });
 });
 
 test("getState returns current state", () => {
   const store = createProfileStore();
 
   const state = store.getState();
-  expect(state).toHaveProperty("clock");
+  expect(state.version).toBe(1);
   expect(state).toHaveProperty("collections");
   expect(state.collections).toBeDefined();
   if (Object.keys(state.collections).length > 0) {
@@ -208,6 +219,19 @@ test("getState returns current state", () => {
     expect(firstCollection).toHaveProperty("documents");
     expect(firstCollection).toHaveProperty("tombstones");
   }
+});
+
+test("getState does not expose mutable store-owned values", () => {
+  const store = createProfileStore();
+  store.put("users", { id: "1", name: "Alice", profile: { age: 30 } });
+  const snapshot = store.getState();
+
+  const profile = snapshot.collections["users"]?.documents["1"]?.["profile"]?.["~val"] as {
+    age: number;
+  };
+  profile.age = 99;
+
+  expect(store.get("users", "1")?.profile.age).toBe(30);
 });
 
 test("merging an identical snapshot does not notify listeners", () => {
@@ -219,6 +243,45 @@ test("merging an identical snapshot does not notify listeners", () => {
 
   expect(store.merge(snapshot)).toEqual({});
   expect(callback).not.toHaveBeenCalled();
+});
+
+test("merge validates snapshots and advances the local clock", () => {
+  const schema = {
+    users: define(z.object({ id: z.string(), name: z.string() }), (user) => user.id),
+  };
+  const local = createStore(schema, { replicaId: "local", now: () => 1000 });
+  const remote = createStore(schema, { replicaId: "remote", now: () => 5000 });
+  remote.put("users", { id: "1", name: "Alice" });
+  const remoteStamp = remote.getState().collections["users"]?.documents["1"]?.["name"]?.["~ts"];
+
+  local.merge(remote.getState());
+  local.patch("users", "1", { name: "Alicia" });
+  const localStamp = local.getState().collections["users"]?.documents["1"]?.["name"]?.["~ts"];
+
+  expect(localStamp! > remoteStamp!).toBe(true);
+  expect(() => local.merge({ version: 2, collections: {} })).toThrow(
+    "Unsupported store state version",
+  );
+  expect(() => local.merge({ version: 1, collections: { notes: {} } })).toThrow(
+    'Collection "notes" is not configured',
+  );
+});
+
+test("put upserts schema fields without deleting omitted fields", () => {
+  const userSchema = z.object({
+    id: z.string(),
+    name: z.string(),
+    nickname: z.string().optional(),
+  });
+  const store = createStore(
+    { users: define(userSchema, (user) => user.id) },
+    { replicaId: "test" },
+  );
+
+  store.put("users", { id: "1", name: "Alice", nickname: "Al" });
+  store.put("users", { id: "1", name: "Alicia" });
+
+  expect(store.get("users", "1")).toEqual({ id: "1", name: "Alicia", nickname: "Al" });
 });
 
 describe("subscribe", () => {
@@ -456,6 +519,29 @@ describe("subscribe", () => {
 });
 
 describe("transact", () => {
+  test("uses the same state transition path as direct writes", () => {
+    const schema = {
+      users: define(
+        z.object({ id: z.string(), name: z.string(), profile: z.object({}) }),
+        (user) => user.id,
+      ),
+    };
+    const direct = createStore(schema, { replicaId: "test", now: () => 1000 });
+    const transactional = createStore(schema, { replicaId: "test", now: () => 1000 });
+
+    direct.put("users", { id: "1", name: "Alice", profile: {} });
+    direct.patch("users", "1", { name: "Alicia" });
+    direct.put("users", { id: "2", name: "Bob", profile: {} });
+
+    transactional.transact((tx) => {
+      tx.put("users", { id: "1", name: "Alice", profile: {} });
+      tx.patch("users", "1", { name: "Alicia" });
+      tx.put("users", { id: "2", name: "Bob", profile: {} });
+    });
+
+    expect(transactional.getState()).toEqual(direct.getState());
+  });
+
   test("transaction throws error for non-existent collection on access", () => {
     const store = createMultiCollectionStore();
 
@@ -498,17 +584,18 @@ describe("transact", () => {
     expect(store.get("notes", "n1")).toBeUndefined();
   });
 
-  test("put after remove keeps the replacement document", () => {
+  test("put after remove cannot revive the document in the same transaction", () => {
     const store = createProfileStore();
     store.put("users", { id: "1", name: "Alice", profile: {} });
 
-    store.transact((tx) => {
-      tx.remove("users", "1");
-      tx.put("users", { id: "1", name: "Bob", profile: {} });
-      expect(tx.get("users", "1")?.name).toBe("Bob");
-    });
+    expect(() => {
+      store.transact((tx) => {
+        tx.remove("users", "1");
+        tx.put("users", { id: "1", name: "Bob", profile: {} });
+      });
+    }).toThrow('Cannot put deleted document "1"; deleted IDs cannot be reused');
 
-    expect(store.get("users", "1")?.name).toBe("Bob");
+    expect(store.get("users", "1")?.name).toBe("Alice");
   });
 
   test("transactional put rejects a previously committed tombstone", () => {
@@ -739,9 +826,10 @@ describe("input type inference with defaults", () => {
       age: z.number().optional(),
     });
 
-    const store = createStore({
-      users: define(schemaWithDefault, (data) => data.id),
-    });
+    const store = createStore(
+      { users: define(schemaWithDefault, (data) => data.id) },
+      { replicaId: "test" },
+    );
 
     // Should accept input without id (has default)
     const result = store.put("users", {
@@ -770,9 +858,10 @@ describe("input type inference with defaults", () => {
       name: z.string(),
     });
 
-    const store = createStore({
-      users: define(schemaWithDefault, (data) => data.id),
-    });
+    const store = createStore(
+      { users: define(schemaWithDefault, (data) => data.id) },
+      { replicaId: "test" },
+    );
 
     store.transact((tx) => {
       // Should accept input without id

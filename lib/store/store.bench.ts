@@ -31,19 +31,22 @@ function randomElement<T>(arr: T[]): T {
 }
 
 // Setup stores for each scale
-const store100 = createStore({
-  items: define(benchmarkItemSchema, (data) => data.id),
-});
+const store100 = createStore(
+  { items: define(benchmarkItemSchema, (data) => data.id) },
+  { replicaId: "bench-100" },
+);
 const ids100 = populateStore(store100, 100);
 
-const store5k = createStore({
-  items: define(benchmarkItemSchema, (data) => data.id),
-});
+const store5k = createStore(
+  { items: define(benchmarkItemSchema, (data) => data.id) },
+  { replicaId: "bench-5k" },
+);
 const ids5k = populateStore(store5k, 5_000);
 
-const store25k = createStore({
-  items: define(benchmarkItemSchema, (data) => data.id),
-});
+const store25k = createStore(
+  { items: define(benchmarkItemSchema, (data) => data.id) },
+  { replicaId: "bench-25k" },
+);
 const ids25k = populateStore(store25k, 25_000);
 
 // Benchmark groups by scale

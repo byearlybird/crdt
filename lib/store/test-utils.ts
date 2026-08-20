@@ -32,28 +32,37 @@ export const settingsSchema = z.object({
 // Timestamp generator helper
 export function createTimestampGenerator(start = 1000) {
   let counter = start;
-  return () => makeStamp(counter++, 0);
+  return () => makeStamp(counter++, 0, "test");
 }
 
 // Store creation helpers
 export function createUserStore() {
-  return createStore({
-    users: define(userSchema, (data) => data.id),
-  });
+  return createStore(
+    {
+      users: define(userSchema, (data) => data.id),
+    },
+    { replicaId: "test" },
+  );
 }
 
 export function createProfileStore() {
-  return new Store({
-    users: define(profileSchema, (data) => data.id),
-  });
+  return new Store(
+    {
+      users: define(profileSchema, (data) => data.id),
+    },
+    { replicaId: "test" },
+  );
 }
 
 export function createMultiCollectionStore() {
-  return createStore({
-    users: define(profileSchema, (data) => data.id),
-    notes: define(noteSchema, (data) => data.id),
-    settings: define(settingsSchema, (data) => data.id),
-  });
+  return createStore(
+    {
+      users: define(profileSchema, (data) => data.id),
+      notes: define(noteSchema, (data) => data.id),
+      settings: define(settingsSchema, (data) => data.id),
+    },
+    { replicaId: "test" },
+  );
 }
 
 // Document creation helpers

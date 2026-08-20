@@ -9,7 +9,8 @@ abstraction; atoms, clocks, and merge helpers exist to implement it.
 - `put` upserts the fields produced by the collection schema. Fields omitted by the schema carry
   no deletion intent and leave existing fields unchanged.
 - `patch` updates top-level fields only. Nested objects are atomic field values.
-- `remove` permanently tombstones a document ID. Committed tombstones cannot be revived.
+- `remove` permanently tombstones a document ID. A tombstone cannot be revived, including later
+  in the same transaction.
 - Transactions are synchronous, provide read-your-own-writes, and commit atomically.
 - Store documents and snapshots contain only JSON-compatible values.
 

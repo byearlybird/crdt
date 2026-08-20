@@ -1,8 +1,10 @@
 import type { Stamp } from "./clock";
 import type { Atom, AtomizedDocument, Document } from "./types";
 import { KEYS } from "./types";
+import { assertJsonValue } from "./json";
 
 export function pack<T>(value: T, timestamp: Stamp): Atom<T> {
+  assertJsonValue(value);
   return {
     [KEYS.VAL]: value,
     [KEYS.TS]: timestamp,
