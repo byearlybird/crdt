@@ -183,6 +183,11 @@ Starling automatically resolves conflicts. If the same field was changed in both
 
 Snapshots are versioned and validated during `merge()`. Store values must be JSON-compatible.
 
+> [!WARNING]
+> Snapshot format version 1 uses replica-aware stamps and is not compatible with snapshots created
+> by earlier nonce-based releases. Existing persisted state must be migrated or cleared before
+> upgrading; incompatible snapshots are rejected rather than merged ambiguously.
+
 ## Reactivity Integration
 
 Starling is framework-agnostic. Use `subscribe()` to integrate with your reactive system:
