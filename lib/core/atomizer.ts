@@ -9,6 +9,8 @@ export function pack<T>(value: T, timestamp: Stamp): Atom<T> {
   };
 }
 
+export function unpack<T>(node: Atom<T>): T;
+export function unpack<T>(node: unknown): T | undefined;
 export function unpack<T>(node: unknown): T | undefined {
   return isAtom(node) ? (node[KEYS.VAL] as T) : undefined;
 }

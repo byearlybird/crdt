@@ -68,6 +68,17 @@ describe("createStore", () => {
     });
   });
 
+  test("rejects patches that change the document ID", () => {
+    const store = createProfileStore();
+    store.put("users", { id: "1", name: "Alice", profile: {} });
+
+    expect(() => store.patch("users", "1", { id: "2" })).toThrow(
+      'Cannot change document ID from "1" to "2"',
+    );
+    expect(store.get("users", "1")?.id).toBe("1");
+    expect(store.get("users", "2")).toBeUndefined();
+  });
+
   test("tombstones are collection-scoped", () => {
     const store = createMultiCollectionStore();
 
@@ -82,16 +93,17 @@ describe("createStore", () => {
     expect(store.get("settings", "123")).toEqual({ id: "123", key: "theme", value: "dark" });
   });
 
-  test("put revives tombstoned id", () => {
+  test("put rejects a tombstoned ID", () => {
     const store = createProfileStore();
 
     store.put("users", { id: "1", name: "Alice", profile: {} });
     store.remove("users", "1");
     expect(store.get("users", "1")).toBeUndefined();
 
-    // Put should revive the tombstoned ID
-    store.put("users", { id: "1", name: "Bob", profile: {} });
-    expect(store.get("users", "1")).toEqual({ id: "1", name: "Bob", profile: {} });
+    expect(() => store.put("users", { id: "1", name: "Bob", profile: {} })).toThrow(
+      'Cannot put deleted document "1"; deleted IDs cannot be reused',
+    );
+    expect(store.get("users", "1")).toBeUndefined();
   });
 
   test("removed documents don't appear in list", () => {
@@ -159,6 +171,17 @@ describe("createStore", () => {
     });
   });
 
+  test("nested mutations on returned documents do not change store state", () => {
+    const store = createProfileStore();
+    store.put("users", { id: "1", name: "Alice", profile: { age: 30 } });
+
+    const user = store.get("users", "1")!;
+    user.profile.age = 99;
+
+    expect(user.profile.age).toBe(99);
+    expect(store.get("users", "1")?.profile.age).toBe(30);
+  });
+
   test("writes notify listeners", () => {
     const store = createProfileStore();
 
@@ -185,6 +208,17 @@ test("getState returns current state", () => {
     expect(firstCollection).toHaveProperty("documents");
     expect(firstCollection).toHaveProperty("tombstones");
   }
+});
+
+test("merging an identical snapshot does not notify listeners", () => {
+  const store = createProfileStore();
+  store.put("users", { id: "1", name: "Alice", profile: {} });
+  const snapshot = structuredClone(store.getState());
+  const callback = mock(() => {});
+  store.subscribe(callback);
+
+  expect(store.merge(snapshot)).toEqual({});
+  expect(callback).not.toHaveBeenCalled();
 });
 
 describe("subscribe", () => {
@@ -462,6 +496,63 @@ describe("transact", () => {
     expect(store.get("users", "u1")).toEqual({ id: "u1", name: "Alice", profile: {} });
     expect(store.get("users", "u2")).toBeUndefined();
     expect(store.get("notes", "n1")).toBeUndefined();
+  });
+
+  test("put after remove keeps the replacement document", () => {
+    const store = createProfileStore();
+    store.put("users", { id: "1", name: "Alice", profile: {} });
+
+    store.transact((tx) => {
+      tx.remove("users", "1");
+      tx.put("users", { id: "1", name: "Bob", profile: {} });
+      expect(tx.get("users", "1")?.name).toBe("Bob");
+    });
+
+    expect(store.get("users", "1")?.name).toBe("Bob");
+  });
+
+  test("transactional put rejects a previously committed tombstone", () => {
+    const store = createProfileStore();
+    store.put("users", { id: "1", name: "Alice", profile: {} });
+    store.remove("users", "1");
+
+    expect(() => {
+      store.transact((tx) => {
+        tx.put("users", { id: "1", name: "Bob", profile: {} });
+      });
+    }).toThrow('Cannot put deleted document "1"; deleted IDs cannot be reused');
+
+    expect(store.get("users", "1")).toBeUndefined();
+    expect(store.getState().collections["users"]?.tombstones["1"]).toBeDefined();
+  });
+
+  test("transactional patch rejects document ID changes", () => {
+    const store = createProfileStore();
+    store.put("users", { id: "1", name: "Alice", profile: {} });
+
+    expect(() => {
+      store.transact((tx) => {
+        tx.patch("users", "1", { id: "2" });
+      });
+    }).toThrow('Cannot change document ID from "1" to "2"');
+
+    expect(store.get("users", "1")?.id).toBe("1");
+    expect(store.get("users", "2")).toBeUndefined();
+  });
+
+  test("rejects Promise-returning callbacks without committing buffered writes", () => {
+    const store = createProfileStore();
+    type Tx = Parameters<Parameters<typeof store.transact>[0]>[0];
+    const asyncCallback = (tx: Tx) => {
+      tx.put("users", { id: "1", name: "Alice", profile: {} });
+      return Promise.resolve();
+    };
+
+    expect(() => {
+      // @ts-expect-error Transaction callbacks must not return promises.
+      store.transact(asyncCallback);
+    }).toThrow("Transaction callbacks must be synchronous");
+    expect(store.get("users", "1")).toBeUndefined();
   });
 
   test("transaction emits single event on commit", () => {

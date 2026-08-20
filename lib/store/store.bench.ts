@@ -10,8 +10,6 @@ const benchmarkItemSchema = z.object({
   label: z.string(),
 });
 
-type BenchmarkItem = z.infer<typeof benchmarkItemSchema>;
-
 type BenchConfig = {
   items: ReturnType<typeof define<typeof benchmarkItemSchema>>;
 };

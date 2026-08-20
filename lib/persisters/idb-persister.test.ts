@@ -171,6 +171,34 @@ describe("IdbPersister", () => {
     await persister2.dispose();
   });
 
+  test("does not rebroadcast identical state between tabs", async () => {
+    const store1 = createProfileStore();
+    const store2 = createProfileStore();
+    const options = {
+      key: "test-store-no-rebroadcast",
+      channelName: "test-channel-no-rebroadcast",
+      debounceMs: 10,
+    };
+    const persister1 = new IdbPersister(store1, options);
+    const persister2 = new IdbPersister(store2, options);
+    let persistCount1 = 0;
+    let persistCount2 = 0;
+    persister1.subscribe(() => persistCount1++);
+    persister2.subscribe(() => persistCount2++);
+    await persister1.init();
+    await persister2.init();
+
+    store1.put("users", { id: "1", name: "Alice", profile: {} });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(store2.get("users", "1")).toEqual({ id: "1", name: "Alice", profile: {} });
+    expect(persistCount1).toBe(1);
+    expect(persistCount2).toBe(1);
+
+    await persister1.dispose();
+    await persister2.dispose();
+  });
+
   test("handles missing IndexedDB gracefully", async () => {
     // Mock IndexedDB to fail
     const originalOpen = indexedDB.open;

@@ -86,7 +86,7 @@ export type InputType<C extends CollectionDef> =
 
 /**
  * Configuration for all collections in a store.
- * All collection definitions must be created using the `collection()` helper.
+ * All collection definitions must be created using the `define()` helper.
  *
  * Uses `any` for type parameters to allow any CollectionDef to be stored,
  * while still preserving specific types through inference in createStore.

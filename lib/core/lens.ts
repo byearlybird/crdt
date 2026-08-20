@@ -2,6 +2,7 @@ import { isAtom, unpack } from "./atomizer";
 import type { AtomizedDocument, Document } from "./types";
 
 export function createReadLens<T extends Document>(doc: AtomizedDocument<T>): T {
+  const clonedValues = new Map<PropertyKey, unknown>();
   const handler: ProxyHandler<AtomizedDocument<T>> = {
     get(target, prop, receiver) {
       // Ignore prototype properties and symbols
@@ -15,9 +16,14 @@ export function createReadLens<T extends Document>(doc: AtomizedDocument<T>): T 
       if (value === undefined) return undefined;
 
       // 2. Atom Detected (The Field) -> Unpack and return
-      // We STOP here. We do not proxy deeper.
       if (isAtom(value)) {
-        return unpack(value);
+        const unpacked = unpack(value);
+        if (unpacked === null || typeof unpacked !== "object") return unpacked;
+
+        if (!clonedValues.has(prop)) {
+          clonedValues.set(prop, structuredClone(unpacked));
+        }
+        return clonedValues.get(prop);
       }
 
       // 3. Non-atom (invalid); fail fast

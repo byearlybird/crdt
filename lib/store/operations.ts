@@ -14,6 +14,7 @@ import {
 } from "../core";
 import type { StoreConfig } from "./schema";
 import type { StoreChangeEvent } from "./types";
+import { assertDocumentIdUnchanged, assertDocumentNotDeleted } from "./invariants";
 
 export function doGet<T extends Document>(
   docs: Collection<T>,
@@ -53,9 +54,7 @@ export function doPut<T extends Document>(
 ): T {
   const validated = validateFn(data);
   const id = getId(validated);
-  if (tombstones[id]) {
-    delete tombstones[id]; // Revive
-  }
+  assertDocumentNotDeleted(tombstones, id);
   docs[id] = atomize<T>(validated, stamp);
   return createReadLens<T>(docs[id]!);
 }
@@ -66,6 +65,7 @@ export function doPatch<T extends Document>(
   data: Partial<T>,
   stamp: Stamp,
   validateFn: (data: unknown) => T,
+  getId: (data: T) => string,
 ): T {
   const current = docs[id];
   if (!current) {
@@ -75,7 +75,8 @@ export function doPatch<T extends Document>(
   const changes = atomize<Partial<T>>(data, stamp) as Partial<AtomizedDocument<T>>;
   const merged = mergeDocs(current, changes);
   const plain = createReadLens<T>(merged);
-  validateFn(plain);
+  const validated = validateFn(plain);
+  assertDocumentIdUnchanged(id, getId(validated));
   docs[id] = merged;
   return plain;
 }
@@ -103,11 +104,10 @@ export function mergeState<T extends StoreConfig>(
       documents: {},
       tombstones: {},
     };
-    currentState.collections[name] = mergeCollections(
-      localCollectionState,
-      incomingCollectionState,
-    );
-    // Only mark collections that exist in the config
+    const mergedCollectionState = mergeCollections(localCollectionState, incomingCollectionState);
+    if (mergedCollectionState === localCollectionState) continue;
+
+    currentState.collections[name] = mergedCollectionState;
     if (name in config) {
       (diff as Record<string, true>)[name] = true;
     }

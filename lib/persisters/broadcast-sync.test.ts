@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, vi } from "vitest";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { BroadcastSync } from "./broadcast-sync";
 import type { StoreState } from "../core";
 
@@ -214,7 +214,7 @@ describe("BroadcastSync", () => {
   });
 
   test("handles onMessage errors gracefully", async () => {
-    const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const consoleWarn = spyOn(console, "warn").mockImplementation(() => {});
 
     const sync1 = new BroadcastSync({
       channelName: "test-channel",

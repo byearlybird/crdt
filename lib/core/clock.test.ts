@@ -59,7 +59,7 @@ describe("asStamp", () => {
   test("accepts valid 24-character hex string", () => {
     const valid = "0000000003e8000000abcdef";
     expect(() => asStamp(valid)).not.toThrow();
-    expect(asStamp(valid)).toBe(valid);
+    expect(String(asStamp(valid))).toBe(valid);
   });
 
   test("accepts stamps created by makeStamp", () => {

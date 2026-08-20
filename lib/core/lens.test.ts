@@ -25,13 +25,17 @@ describe("createReadLens", () => {
     expect(lens.b).toBeUndefined();
   });
 
-  test("does not recurse into unpacked values (blob behavior)", () => {
+  test("isolates object values from nested mutations", () => {
     const blob = { theme: "dark", notifications: true };
     const internal = { settings: pack(blob, stamp) };
     const lens = createReadLens<{ settings: typeof blob }>(internal);
 
-    expect(lens.settings).toBe(blob);
+    expect(lens.settings).not.toBe(blob);
+    expect(lens.settings).toBe(lens.settings);
     expect(lens.settings.theme).toBe("dark");
+
+    lens.settings.theme = "light";
+    expect(blob.theme).toBe("dark");
   });
 
   test("throws when field is not an atom", () => {

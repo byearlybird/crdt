@@ -74,8 +74,20 @@ export function mergeCollections<T extends Document>(
     }
   }
 
-  return {
+  const merged = {
     documents: mergedCollection,
     tombstones: mergedTombstones,
   };
+
+  return recordsEqual(local.documents, merged.documents) &&
+    recordsEqual(local.tombstones, merged.tombstones)
+    ? local
+    : merged;
+}
+
+function recordsEqual<T>(left: Record<string, T>, right: Record<string, T>): boolean {
+  const leftKeys = Object.keys(left);
+  if (leftKeys.length !== Object.keys(right).length) return false;
+
+  return leftKeys.every((key) => left[key] === right[key]);
 }

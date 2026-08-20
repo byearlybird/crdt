@@ -15,6 +15,7 @@ import type { CollectionName, DocType, IdType, InputType, StoreConfig } from "./
 import { validate } from "./schema";
 import type { StoreChangeEvent } from "./types";
 import { doGet, doList, doPatch, doPut, doRemove, mergeState } from "./operations";
+import { assertDocumentIdUnchanged, assertDocumentNotDeleted } from "./invariants";
 
 export type ListOptions<T> = {
   where?: (doc: T) => boolean;
@@ -34,6 +35,14 @@ export type TransactionAPI<T extends StoreConfig> = {
   ): DocType<T[N]>;
   remove<N extends CollectionName<T>>(collection: N, id: IdType<T[N]>): void;
 };
+
+type SynchronousCallback<T extends StoreConfig, R> = ((tx: TransactionAPI<T>) => R) &
+  ([R] extends [never] ? unknown : R extends PromiseLike<unknown> ? never : unknown);
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  if ((typeof value !== "object" && typeof value !== "function") || value === null) return false;
+  return "then" in value && typeof value.then === "function";
+}
 
 export class Store<T extends StoreConfig> {
   #config: T;
@@ -104,8 +113,13 @@ export class Store<T extends StoreConfig> {
   ): DocType<T[N]> {
     const col = this.#getCollection(collection);
     const collectionConfig = this.#config[collection]!;
-    const result = doPatch(col.documents, id, data, this.#getNextStamp(), (d: unknown) =>
-      validate(collectionConfig.schema, d),
+    const result = doPatch(
+      col.documents,
+      id,
+      data,
+      this.#getNextStamp(),
+      (d: unknown) => validate(collectionConfig.schema, d),
+      (d: DocType<T[typeof collection]>) => collectionConfig.getId(d),
     );
     this.#emitter.emit({ [collection]: true } as StoreChangeEvent<T>);
     return result;
@@ -127,16 +141,17 @@ export class Store<T extends StoreConfig> {
 
   merge(snapshot: StoreState): StoreChangeEvent<T> {
     const diff = mergeState(this.#state, snapshot, this.#config);
-    this.#emitter.emit(diff);
+    if (Object.keys(diff).length > 0) {
+      this.#emitter.emit(diff);
+    }
     return diff;
   }
 
-  transact<R>(callback: (tx: TransactionAPI<T>) => R): R {
+  transact<R>(callback: SynchronousCallback<T, R>): R {
     // Track document-level modifications per collection
     type CollectionModifications = {
       modifiedDocs: Record<string, AtomizedDocument<Document>>;
       modifiedTombstones: Set<string>;
-      revivedDocs: Set<string>;
     };
 
     const modifications: Record<string, CollectionModifications> = {};
@@ -151,7 +166,6 @@ export class Store<T extends StoreConfig> {
         modifications[name] = {
           modifiedDocs: {},
           modifiedTombstones: new Set(),
-          revivedDocs: new Set(),
         };
       }
       return modifications[name]!;
@@ -201,7 +215,7 @@ export class Store<T extends StoreConfig> {
         for (const id of allIds) {
           // Skip if tombstoned
           if (mods?.modifiedTombstones.has(id)) continue;
-          if (!mods?.revivedDocs.has(id) && col.tombstones[id]) continue;
+          if (col.tombstones[id]) continue;
 
           // Use modified doc if available, otherwise main state
           const doc = mods?.modifiedDocs[id] ?? col.documents[id];
@@ -220,20 +234,17 @@ export class Store<T extends StoreConfig> {
         const mods = ensureModifications(collection);
         const collectionConfig = this.#config[collection]!;
         const col = this.#state.collections[collection]!;
-        event[collection] = true;
 
         // Validate and extract ID
         const validated = validate(collectionConfig.schema, data);
         const id = collectionConfig.getId(validated);
+        assertDocumentNotDeleted(col.tombstones, id);
 
-        // Handle tombstone revival
-        if (col.tombstones[id]) {
-          mods.revivedDocs.add(id);
-          mods.modifiedTombstones.delete(id);
-        }
+        mods.modifiedTombstones.delete(id);
 
         // Create new atomized document
         mods.modifiedDocs[id] = atomize(validated, this.#getNextStamp());
+        event[collection] = true;
         return createReadLens(mods.modifiedDocs[id]!);
       },
 
@@ -241,30 +252,26 @@ export class Store<T extends StoreConfig> {
         const mods = ensureModifications(collection);
         const collectionConfig = this.#config[collection]!;
         const col = this.#state.collections[collection]!;
-        event[collection] = true;
 
         // Get current document (from modifications or main state)
-        let current = mods.modifiedDocs[id];
+        const current = mods.modifiedDocs[id] ?? col.documents[id];
         if (!current) {
-          current = col.documents[id];
-          if (!current) {
-            throw new Error(`Cannot patch non-existent document "${id}"`);
-          }
-          // Clone document into modifications
-          mods.modifiedDocs[id] = structuredClone(current);
+          throw new Error(`Cannot patch non-existent document "${id}"`);
         }
 
         // Apply patch using field-level merge
         const changes = atomize(data, this.#getNextStamp()) as Partial<
           AtomizedDocument<DocType<T[typeof collection]>>
         >;
-        const merged = mergeDocs(mods.modifiedDocs[id]!, changes);
+        const merged = mergeDocs(current, changes);
 
         // Validate merged result
         const plain = createReadLens(merged);
-        validate(collectionConfig.schema, plain);
+        const validated = validate(collectionConfig.schema, plain);
+        assertDocumentIdUnchanged(id, collectionConfig.getId(validated));
 
         mods.modifiedDocs[id] = merged;
+        event[collection] = true;
         return plain;
       },
 
@@ -279,6 +286,10 @@ export class Store<T extends StoreConfig> {
 
     // Execute callback
     const result = callback(tx);
+    if (isPromiseLike(result)) {
+      void Promise.resolve(result).catch(() => undefined);
+      throw new TypeError("Transaction callbacks must be synchronous");
+    }
 
     // Commit: merge modifications into main state
     for (const [name, mods] of Object.entries(modifications)) {
@@ -293,11 +304,6 @@ export class Store<T extends StoreConfig> {
       for (const id of mods.modifiedTombstones) {
         col.tombstones[id] = this.#getNextStamp();
         delete col.documents[id];
-      }
-
-      // Revive documents (remove tombstones)
-      for (const id of mods.revivedDocs) {
-        delete col.tombstones[id];
       }
     }
 

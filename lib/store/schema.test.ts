@@ -82,11 +82,18 @@ describe("mergeState", () => {
       collections: {},
     };
 
+    const stamp = makeStamp(2000, 0);
     const snapshot: StoreState = {
       clock: { ms: 2000, seq: 0 },
       collections: {
-        users: { documents: {}, tombstones: {} },
-        posts: { documents: {}, tombstones: {} },
+        users: {
+          documents: { "1": { id: { "~val": "1", "~ts": stamp } } },
+          tombstones: {},
+        },
+        posts: {
+          documents: { "1": { id: { "~val": "1", "~ts": stamp } } },
+          tombstones: {},
+        },
       },
     };
 
@@ -145,7 +152,7 @@ describe("mergeState", () => {
     expect(currentState.collections["users"]).toBeDefined();
   });
 
-  test("ignores collections not in config", () => {
+  test("ignores empty unknown collections and unchanged configured collections", () => {
     const config: StoreConfig = {
       users: define({} as any, (d: any) => d.id),
     };
@@ -165,8 +172,8 @@ describe("mergeState", () => {
 
     const diff = mergeState(currentState, snapshot, config);
 
-    expect(diff).toEqual({ users: true });
-    expect(currentState.collections["unknown"]).toBeDefined();
+    expect(diff).toEqual({});
+    expect(currentState.collections["unknown"]).toBeUndefined();
   });
 
   test("merges tombstones correctly", () => {

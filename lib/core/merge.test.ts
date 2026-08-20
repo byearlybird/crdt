@@ -175,6 +175,23 @@ describe("mergeCollections", () => {
     expect(Object.keys(result.documents)).toHaveLength(0);
   });
 
+  test("returns local reference when incoming state is identical", () => {
+    const local = {
+      documents: {
+        "1": { name: pack("Alice", t1) },
+      },
+      tombstones: { "2": t2 },
+    };
+    const incoming = {
+      documents: {
+        "1": { name: pack("Alice", t1) },
+      },
+      tombstones: { "2": t2 },
+    };
+
+    expect(mergeCollections(local, incoming)).toBe(local);
+  });
+
   test("handles collections with all tombstoned documents", () => {
     const local = {
       documents: {
