@@ -54,6 +54,16 @@ describe("mergeDocs", () => {
     expect(result).not.toBe(local);
     expect(result).toEqual({ a: pack(2, t2) });
   });
+
+  test("is commutative, associative, and idempotent", () => {
+    const a = { name: pack("Alice", t1), city: pack("Austin", t1) };
+    const b = { name: pack("Alicia", t2) };
+    const c = { city: pack("Chicago", t15), active: pack(true, t2) };
+
+    expect(mergeDocs(a, b)).toEqual(mergeDocs(b, a));
+    expect(mergeDocs(mergeDocs(a, b), c)).toEqual(mergeDocs(a, mergeDocs(b, c)));
+    expect(mergeDocs(a, a)).toEqual(a);
+  });
 });
 
 describe("mergeCollections", () => {
@@ -208,5 +218,29 @@ describe("mergeCollections", () => {
     const result = mergeCollections(local, incoming);
 
     expect(Object.keys(result.documents)).toHaveLength(0);
+  });
+
+  test("is commutative, associative, and idempotent", () => {
+    const a = {
+      documents: { "1": { name: pack("Alice", t1) } },
+      tombstones: {},
+    };
+    const b = {
+      documents: {
+        "1": { name: pack("Alicia", t2) },
+        "2": { name: pack("Bob", t1) },
+      },
+      tombstones: {},
+    };
+    const c = {
+      documents: { "3": { name: pack("Charlie", t15) } },
+      tombstones: { "2": t2 },
+    };
+
+    expect(mergeCollections(a, b)).toEqual(mergeCollections(b, a));
+    expect(mergeCollections(mergeCollections(a, b), c)).toEqual(
+      mergeCollections(a, mergeCollections(b, c)),
+    );
+    expect(mergeCollections(a, a)).toEqual(a);
   });
 });
