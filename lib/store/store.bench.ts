@@ -57,8 +57,7 @@ group("Store operations - 100 documents", () => {
   });
 
   bench("put()", () => {
-    const id = `new-${Math.random().toString(36).slice(2)}`;
-    store100.put("items", { id, value: 999, label: "New item" });
+    store100.put("items", { id: "put-target", value: 999, label: "New item" });
   });
 
   bench("patch()", () => {
@@ -67,8 +66,7 @@ group("Store operations - 100 documents", () => {
   });
 
   bench("remove()", () => {
-    const id = randomElement(ids100);
-    store100.remove("items", id);
+    store100.remove("items", "remove-target");
   });
 
   bench("list()", () => {
@@ -80,7 +78,7 @@ group("Store operations - 100 documents", () => {
       const id1 = randomElement(ids100);
       tx.get("items", id1);
 
-      const newId = `tx-${Math.random().toString(36).slice(2)}`;
+      const newId = "tx-target";
       tx.put("items", { id: newId, value: 123, label: "Transaction" });
 
       // Use the newly created document for patch to avoid missing documents
@@ -96,8 +94,7 @@ group("Store operations - 5,000 documents", () => {
   });
 
   bench("put()", () => {
-    const id = `new-${Math.random().toString(36).slice(2)}`;
-    store5k.put("items", { id, value: 999, label: "New item" });
+    store5k.put("items", { id: "put-target", value: 999, label: "New item" });
   });
 
   bench("patch()", () => {
@@ -106,8 +103,7 @@ group("Store operations - 5,000 documents", () => {
   });
 
   bench("remove()", () => {
-    const id = randomElement(ids5k);
-    store5k.remove("items", id);
+    store5k.remove("items", "remove-target");
   });
 
   bench("list()", () => {
@@ -119,7 +115,7 @@ group("Store operations - 5,000 documents", () => {
       const id1 = randomElement(ids5k);
       tx.get("items", id1);
 
-      const newId = `tx-${Math.random().toString(36).slice(2)}`;
+      const newId = "tx-target";
       tx.put("items", { id: newId, value: 123, label: "Transaction" });
 
       // Use the newly created document for patch to avoid missing documents
@@ -135,8 +131,7 @@ group("Store operations - 25,000 documents", () => {
   });
 
   bench("put()", () => {
-    const id = `new-${Math.random().toString(36).slice(2)}`;
-    store25k.put("items", { id, value: 999, label: "New item" });
+    store25k.put("items", { id: "put-target", value: 999, label: "New item" });
   });
 
   bench("patch()", () => {
@@ -145,8 +140,7 @@ group("Store operations - 25,000 documents", () => {
   });
 
   bench("remove()", () => {
-    const id = randomElement(ids25k);
-    store25k.remove("items", id);
+    store25k.remove("items", "remove-target");
   });
 
   bench("list()", () => {
@@ -158,7 +152,7 @@ group("Store operations - 25,000 documents", () => {
       const id1 = randomElement(ids25k);
       tx.get("items", id1);
 
-      const newId = `tx-${Math.random().toString(36).slice(2)}`;
+      const newId = "tx-target";
       tx.put("items", { id: newId, value: 123, label: "Transaction" });
 
       // Use the newly created document for patch to avoid missing documents

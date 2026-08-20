@@ -1,6 +1,7 @@
 import {
   STORE_STATE_VERSION,
   mergeCollections,
+  mergeDocs,
   type AtomizedDocument,
   type Document,
   type Stamp,
@@ -22,24 +23,40 @@ export type StoreChange =
     };
 
 export function applyChange(state: StoreState, change: StoreChange): StoreState {
-  const incoming: StoreState = {
-    version: STORE_STATE_VERSION,
-    collections: {
-      [change.collection]:
-        change.type === "write"
-          ? {
-              documents: {
-                [change.id]: change.fields as AtomizedDocument<Document>,
-              },
-              tombstones: {},
-            }
-          : {
-              documents: {},
-              tombstones: { [change.id]: change.stamp },
-            },
-    },
+  const collection = state.collections[change.collection] ?? {
+    documents: {},
+    tombstones: {},
   };
-  return mergeStoreStates(state, incoming);
+
+  if (change.type === "write") {
+    if (collection.tombstones[change.id]) return state;
+    const currentDocument = collection.documents[change.id];
+    const nextDocument = currentDocument
+      ? mergeDocs(currentDocument, change.fields)
+      : (change.fields as AtomizedDocument<Document>);
+    if (nextDocument === currentDocument) return state;
+
+    return replaceCollection(state, change.collection, {
+      documents: { ...collection.documents, [change.id]: nextDocument },
+      tombstones: collection.tombstones,
+    });
+  }
+
+  const currentTombstone = collection.tombstones[change.id];
+  const nextTombstone =
+    currentTombstone && currentTombstone > change.stamp ? currentTombstone : change.stamp;
+  const hasDocument = change.id in collection.documents;
+  if (!hasDocument && nextTombstone === currentTombstone) return state;
+
+  let documents = collection.documents;
+  if (hasDocument) {
+    documents = { ...collection.documents };
+    delete documents[change.id];
+  }
+  return replaceCollection(state, change.collection, {
+    documents,
+    tombstones: { ...collection.tombstones, [change.id]: nextTombstone },
+  });
 }
 
 export function mergeStoreStates(local: StoreState, incoming: StoreState): StoreState {
@@ -75,4 +92,15 @@ export function changedCollections(previous: StoreState, next: StoreState): Read
     if (previous.collections[name] !== next.collections[name]) changed.add(name);
   }
   return changed;
+}
+
+function replaceCollection(
+  state: StoreState,
+  name: string,
+  collection: StoreState["collections"][string],
+): StoreState {
+  return {
+    version: STORE_STATE_VERSION,
+    collections: { ...state.collections, [name]: collection },
+  };
 }

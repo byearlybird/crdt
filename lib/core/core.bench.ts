@@ -61,7 +61,7 @@ const doc20_base = atomize(createDoc(20), stamp1);
 const doc20_newer = atomize(createDoc(20), stamp2);
 const doc20_partial1 = (() => {
   const doc: StringDocument = {};
-  for (let i = 0; i < 10; i++) doc[`field${i}`] = `old${i}`;
+  for (let i = 0; i < 10; i++) doc[`field${i}`] = `value${i}`;
   return atomize(doc, stamp1);
 })();
 const doc20_partial2 = (() => {
