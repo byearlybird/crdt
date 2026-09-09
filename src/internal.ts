@@ -32,6 +32,7 @@ export type Batch = {
 export type StoreEngine = {
 	getCollectionData(name: string): ReadonlyMap<string, unknown>;
 	enqueue(batch: Batch): Promise<void>;
+	settle(): Promise<void>;
 	subscribe(
 		callback: (event: StoreSubscribeEvent) => void,
 		options?: StoreSubscribeOptions,

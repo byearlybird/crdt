@@ -55,9 +55,6 @@ function createCollectionHandle<
 ): CollectionHandle<InferRecord<C[K]>, InferInput<C[K]>> {
 	type RecordType = InferRecord<C[K]>;
 	type InputType = InferInput<C[K]>;
-	type Delta =
-		| Partial<Omit<RecordType, "id">>
-		| ((prev: RecordType) => RecordType);
 
 	function getData(): ReadonlyMap<string, RecordType> {
 		return runtime.getCollectionData(name) as ReadonlyMap<string, RecordType>;
@@ -74,7 +71,7 @@ function createCollectionHandle<
 			});
 		},
 
-		update(id: string, delta: Delta): Promise<void> {
+		update(id: string, delta: Partial<Omit<RecordType, "id">>): Promise<void> {
 			return enqueueBatch((batch) => {
 				batch[name].update(id, delta);
 			});
@@ -93,17 +90,16 @@ export function createStore<C extends CollectionsConfig>(
 ): Store<C> {
 	const collections = createCollections(config.collections);
 	const runtime = createStoreEngine(collections, config.persister);
+	const handles = {} as {
+		[K in keyof C]: CollectionHandle<InferRecord<C[K]>, InferInput<C[K]>>;
+	};
 
 	function enqueueBatch(
 		runBatch: (batch: StoreBatch<C>) => void,
 	): Promise<void> {
 		try {
 			runtime.assertNotDisposed();
-			const queuedBatch = buildBatch<C>(
-				collections,
-				runtime.getCollectionData,
-				runBatch,
-			);
+			const queuedBatch = buildBatch<C>(collections, runBatch);
 			if (!queuedBatch) return Promise.resolve();
 			return runtime.enqueue(queuedBatch);
 		} catch (error) {
@@ -111,9 +107,6 @@ export function createStore<C extends CollectionsConfig>(
 		}
 	}
 
-	const handles = {} as {
-		[K in keyof C]: CollectionHandle<InferRecord<C[K]>, InferInput<C[K]>>;
-	};
 	for (const name of Object.keys(config.collections) as CollectionName<C>[]) {
 		handles[name] = createCollectionHandle<C, typeof name>(
 			name,
@@ -125,6 +118,7 @@ export function createStore<C extends CollectionsConfig>(
 	return {
 		...handles,
 		batch: enqueueBatch,
+		settle: runtime.settle,
 		subscribe: runtime.subscribe,
 		dispose: runtime.dispose,
 	};

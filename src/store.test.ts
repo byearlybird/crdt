@@ -144,25 +144,6 @@ describe("createStore", () => {
 			});
 		});
 
-		test("updater function receives current state", async () => {
-			const store = createTestStore({ tasks: taskCollection([makeTask("1")]) });
-
-			await store.tasks.update("1", (prev) => ({
-				...prev,
-				title: `${prev.title}!`,
-			}));
-			expect(store.tasks.data.get("1")?.title).toBe("Task 1!");
-		});
-
-		test("rejects if updater function changes record id", async () => {
-			const store = createTestStore({ tasks: taskCollection([makeTask("1")]) });
-
-			await expect(
-				store.tasks.update("1", (prev) => ({ ...prev, id: "2" })),
-			).rejects.toThrow("Record id cannot change during update");
-			expect(store.tasks.data.get("1")).toEqual(makeTask("1"));
-		});
-
 		test("object-form update excludes id at the type level", () => {
 			const store = createTestStore({ tasks: taskCollection([makeTask("1")]) });
 
@@ -396,6 +377,145 @@ describe("createStore", () => {
 
 			expect(direct.tasks.data).toEqual(batched.tasks.data);
 			expect(directEvents).toEqual(batchedEvents);
+		});
+	});
+
+	describe("settle", () => {
+		test("resolves immediately when queue is empty", async () => {
+			const store = createTestStore({
+				tasks: taskCollection(),
+			});
+
+			await store.settle();
+		});
+
+		test("waits for current pending mutations", async () => {
+			let resolveGate!: () => void;
+			const gate = new Promise<void>((r) => {
+				resolveGate = r;
+			});
+			const store = createTestStore(
+				{
+					tasks: taskCollection(),
+				},
+				async () => {
+					await gate;
+				},
+			);
+
+			const p1 = store.tasks.insert(makeTask("1"));
+			const p2 = store.tasks.insert(makeTask("2"));
+			let settled = false;
+
+			const barrier = store.settle().then(() => {
+				settled = true;
+			});
+
+			await Promise.resolve();
+			expect(settled).toBe(false);
+
+			resolveGate();
+			await barrier;
+			await Promise.all([p1, p2]);
+
+			expect(store.tasks.data.has("1")).toBe(true);
+			expect(store.tasks.data.has("2")).toBe(true);
+		});
+
+		test("does not wait for mutations queued after the call", async () => {
+			let resolveFirst!: () => void;
+			let resolveSecond!: () => void;
+			const firstGate = new Promise<void>((r) => {
+				resolveFirst = r;
+			});
+			const secondGate = new Promise<void>((r) => {
+				resolveSecond = r;
+			});
+			let calls = 0;
+			const store = createTestStore(
+				{
+					tasks: taskCollection(),
+				},
+				async () => {
+					calls += 1;
+					if (calls === 1) await firstGate;
+					if (calls === 2) await secondGate;
+				},
+			);
+
+			const p1 = store.tasks.insert(makeTask("1"));
+			const barrier = store.settle();
+			const p2 = store.tasks.insert(makeTask("2"));
+			let secondSettled = false;
+			void p2.finally(() => {
+				secondSettled = true;
+			});
+
+			resolveFirst();
+			await barrier;
+			expect(secondSettled).toBe(false);
+
+			resolveSecond();
+			await Promise.all([p1, p2]);
+		});
+
+		test("resolves after queued failures settle", async () => {
+			const store = createTestStore(
+				{
+					tasks: taskCollection(),
+				},
+				async (ctx) => {
+					await Promise.resolve();
+					if (
+						ctx.mutations.some(
+							(mutation) => mutation.op === "insert" && mutation.id === "A",
+						)
+					) {
+						ctx.abort("fail A");
+					}
+				},
+			);
+
+			const pA = store.tasks.insert(makeTask("A"));
+			const pB = store.tasks.insert(makeTask("B"));
+
+			await store.settle();
+			await expect(pA).rejects.toBeInstanceOf(AbortError);
+			await pB;
+		});
+
+		test("rejects when called after dispose", async () => {
+			const store = createTestStore({
+				tasks: taskCollection(),
+			});
+
+			store.dispose();
+
+			await expect(store.settle()).rejects.toBeInstanceOf(DisposedError);
+		});
+
+		test("rejects if the store is disposed while waiting", async () => {
+			let resolveGate!: () => void;
+			const gate = new Promise<void>((r) => {
+				resolveGate = r;
+			});
+			const store = createTestStore(
+				{
+					tasks: taskCollection(),
+				},
+				async () => {
+					await gate;
+				},
+			);
+
+			const mutation = store.tasks.insert(makeTask("1"));
+			const barrier = store.settle();
+
+			store.dispose();
+
+			await expect(barrier).rejects.toBeInstanceOf(DisposedError);
+			await expect(mutation).rejects.toBeInstanceOf(DisposedError);
+			resolveGate();
 		});
 	});
 
@@ -845,10 +965,9 @@ describe("createStore", () => {
 				status: "todo",
 				count: 0,
 			});
-			const pB = store.tasks.update("B" as string, (prev) => ({
-				...prev,
-				count: (prev as CountTask).count + 1,
-			}));
+			const pB = store.tasks.update("B" as string, {
+				count: initial.count + 1,
+			});
 
 			await expect(pA).rejects.toBeInstanceOf(AbortError);
 			await pB;
@@ -858,7 +977,7 @@ describe("createStore", () => {
 			);
 		});
 
-		test("cascade: update on failed insert is also rolled back", async () => {
+		test("later update cannot depend on an optimistic insert", async () => {
 			const events: StoreSubscribeEvent[] = [];
 			const store = createTestStore(
 				{
@@ -882,13 +1001,17 @@ describe("createStore", () => {
 			const [rInsert, rUpdate] = await Promise.allSettled([pInsert, pUpdate]);
 			expect(rInsert.status).toBe("rejected");
 			expect(rUpdate.status).toBe("rejected");
+			expect((rUpdate as PromiseRejectedResult).reason).toBeInstanceOf(Error);
+			expect((rUpdate as PromiseRejectedResult).reason.message).toContain(
+				"does not exist",
+			);
 			expect(store.tasks.data.has("A")).toBe(false);
 
 			const rollbacks = events.filter((e) => e.phase === "rollback");
-			expect(rollbacks.length).toBe(2);
+			expect(rollbacks.length).toBe(1);
 		});
 
-		test("cascaded promises reject with upstream error", async () => {
+		test("later update fails locally instead of inheriting upstream error", async () => {
 			const store = createTestStore(
 				{
 					tasks: taskCollection(),
@@ -921,7 +1044,8 @@ describe("createStore", () => {
 			}
 
 			expect(insertErr).toBeInstanceOf(AbortError);
-			expect(updateErr).toBe(insertErr);
+			expect(updateErr).toBeInstanceOf(Error);
+			expect((updateErr as Error).message).toContain("does not exist");
 		});
 
 		test("batch touching a failed record is rejected as a whole", async () => {
@@ -1081,6 +1205,68 @@ describe("createStore", () => {
 			expect(store.tasks.data.get("1")?.status).toBe("done");
 		});
 
+		test("batch data reads committed state and prior mutations", async () => {
+			const store = createTestStore({
+				tasks: taskCollection([makeTask("1")]),
+			});
+
+			await store.batch((tx) => {
+				expect(tx.tasks.data.size).toBe(1);
+				expect([...tx.tasks.data.keys()]).toEqual(["1"]);
+				expect(tx.tasks.data.has("1")).toBe(true);
+				expect(tx.tasks.data.get("1")?.status).toBe("todo");
+
+				tx.tasks.update("1", { status: "done" });
+				expect(tx.tasks.data.has("1")).toBe(true);
+				expect(tx.tasks.data.get("1")?.status).toBe("done");
+
+				tx.tasks.insert(makeTask("2"));
+				expect(tx.tasks.data.size).toBe(2);
+				expect([...tx.tasks.data.values()].map((task) => task.id)).toEqual([
+					"1",
+					"2",
+				]);
+				expect(tx.tasks.data.has("2")).toBe(true);
+				expect(tx.tasks.data.get("2")?.title).toBe("Task 2");
+			});
+
+			expect(store.tasks.data.get("1")?.status).toBe("done");
+			expect(store.tasks.data.get("2")?.title).toBe("Task 2");
+		});
+
+		test("batch data excludes earlier queued optimistic mutations", async () => {
+			let resolveGate!: () => void;
+			const gate = new Promise<void>((r) => {
+				resolveGate = r;
+			});
+			const store = createTestStore(
+				{
+					tasks: taskCollection(),
+				},
+				async () => {
+					await gate;
+				},
+			);
+
+			const pendingInsert = store.tasks.insert(makeTask("1"));
+			expect(store.tasks.data.has("1")).toBe(true);
+
+			const batchPromise = store.batch((tx) => {
+				expect(tx.tasks.data.has("1")).toBe(false);
+				expect(tx.tasks.data.get("1")).toBeUndefined();
+
+				tx.tasks.insert(makeTask("2"));
+				expect(tx.tasks.data.has("2")).toBe(true);
+				expect([...tx.tasks.data.keys()]).toEqual(["2"]);
+			});
+
+			resolveGate();
+			await Promise.all([pendingInsert, batchPromise]);
+
+			expect(store.tasks.data.has("1")).toBe(true);
+			expect(store.tasks.data.has("2")).toBe(true);
+		});
+
 		test("tx.insert then tx.remove on same ID", async () => {
 			const store = createTestStore({
 				tasks: taskCollection(),
@@ -1198,6 +1384,39 @@ describe("createStore", () => {
 			expect(rBatch.status).toBe("rejected");
 			expect(rUpdate.status).toBe("rejected");
 			expect(store.tasks.data.has("A")).toBe(false);
+		});
+
+		test("batch reads do not depend on earlier optimistic state", async () => {
+			const store = createTestStore(
+				{
+					tasks: taskCollection([makeTask("A"), makeTask("B")]),
+				},
+				async (ctx) => {
+					await Promise.resolve();
+					if (
+						ctx.mutations.some(
+							(mutation) => mutation.op === "update" && mutation.id === "A",
+						)
+					)
+						ctx.abort("fail A");
+				},
+			);
+
+			const pUpdateA = store.tasks.update("A", { status: "done" });
+			const pBatch = store.batch((tx) => {
+				if (tx.tasks.data.get("A")?.status === "done") {
+					tx.tasks.update("B", { status: "done" });
+				}
+			});
+
+			expect(store.tasks.data.get("A")?.status).toBe("done");
+			expect(store.tasks.data.get("B")?.status).toBe("todo");
+
+			const [rUpdateA, rBatch] = await Promise.allSettled([pUpdateA, pBatch]);
+			expect(rUpdateA.status).toBe("rejected");
+			expect(rBatch.status).toBe("fulfilled");
+			expect(store.tasks.data.get("A")?.status).toBe("todo");
+			expect(store.tasks.data.get("B")?.status).toBe("todo");
 		});
 
 		test("batch schema validation per-collection rejects", async () => {

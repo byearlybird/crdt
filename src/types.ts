@@ -37,18 +37,14 @@ export type InferInput<C> =
 export type CollectionHandle<T extends StoreRecord, TInput = T> = {
 	readonly data: ReadonlyMap<string, Readonly<T>>;
 	insert(record: TInput): Promise<void>;
-	update(
-		id: string,
-		delta: Partial<Omit<T, "id">> | ((prev: T) => T),
-	): Promise<void>;
+	update(id: string, delta: Partial<Omit<T, "id">>): Promise<void>;
 	remove(id: string): Promise<void>;
 };
 
-// --- Batch ---
-
 export type CollectionBatch<T extends StoreRecord, TInput = T> = {
+	readonly data: ReadonlyMap<string, Readonly<T>>;
 	insert(record: TInput): void;
-	update(id: string, delta: Partial<Omit<T, "id">> | ((prev: T) => T)): void;
+	update(id: string, delta: Partial<Omit<T, "id">>): void;
 	remove(id: string): void;
 };
 
@@ -115,6 +111,7 @@ export type Store<C extends CollectionsConfig> = {
 	[K in keyof C]: CollectionHandle<InferRecord<C[K]>, InferInput<C[K]>>;
 } & {
 	batch(runBatch: (batch: StoreBatch<C>) => void): Promise<void>;
+	settle(): Promise<void>;
 	subscribe(
 		callback: (event: StoreSubscribeEvent) => void,
 		options?: StoreSubscribeOptions,

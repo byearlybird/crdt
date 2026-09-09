@@ -4,12 +4,6 @@ import type { Batch, CollectionState, QueuedMutation } from "./internal.ts";
 import type { CollectionsConfig, StoreBatch, StoreMutation } from "./types.ts";
 import { mustGet } from "./utils.ts";
 
-function mergeDelta(existing: unknown, delta: unknown): unknown {
-	return typeof delta === "function"
-		? (delta as (value: unknown) => unknown)(existing)
-		: { ...(existing as object), ...(delta as object) };
-}
-
 function parseWithSchema<S extends StandardSchemaV1>(
 	schema: S,
 	record: unknown,
@@ -26,20 +20,23 @@ function parseWithSchema<S extends StandardSchemaV1>(
 
 export function buildBatch<C extends CollectionsConfig>(
 	collections: ReadonlyMap<string, CollectionState>,
-	getCollectionData: (name: string) => ReadonlyMap<string, unknown>,
 	runBatch: (batch: StoreBatch<C>) => void,
 ): Batch | null {
 	const mutations: QueuedMutation[] = [];
 	const optimisticMutations: StoreMutation[] = [];
 
 	const views = new Map<string, Map<string, unknown>>();
-	for (const name of collections.keys()) {
-		views.set(name, new Map(getCollectionData(name)));
+	for (const [name, col] of collections) {
+		views.set(name, new Map(col.committed));
 	}
 
 	const batch: Record<string, unknown> = {};
 	for (const [name, col] of collections) {
 		batch[name] = {
+			get data(): ReadonlyMap<string, unknown> {
+				return mustGet(views, name);
+			},
+
 			insert(record: unknown): void {
 				const parsed = parseWithSchema(col.schema, record);
 				const id = parsed.id;
@@ -74,7 +71,7 @@ export function buildBatch<C extends CollectionsConfig>(
 					throw new Error(`Record with ID "${id}" does not exist`);
 				}
 
-				const merged = mergeDelta(existing, delta);
+				const merged = { ...(existing as object), ...(delta as object) };
 				const parsed = parseWithSchema(col.schema, merged);
 				if (parsed.id !== id) {
 					throw new Error("Record id cannot change during update");

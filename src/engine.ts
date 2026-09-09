@@ -14,6 +14,7 @@ import type {
 import { mustGet } from "./utils.ts";
 
 type PendingBatch = Batch & {
+	promise: Promise<void>;
 	resolve: () => void;
 	reject: (reason: unknown) => void;
 };
@@ -171,11 +172,11 @@ export function createStoreEngine(
 	}
 
 	function getTouchedRecordKeys(batch: Batch): Set<string> {
-		return new Set(
-			batch.mutations.map(
-				(mutation) => `${mutation.collection}\u0000${mutation.id}`,
-			),
-		);
+		const keys = new Set<string>();
+		for (const mutation of batch.mutations) {
+			keys.add(`${mutation.collection}\0${mutation.id}`);
+		}
+		return keys;
 	}
 
 	function cascadeDependentBatches(failedBatch: Batch): PendingBatch[] {
@@ -187,7 +188,7 @@ export function createStoreEngine(
 			if (!batch) break;
 
 			const touchesFailedRecord = batch.mutations.some((mutation) =>
-				touchedKeys.has(`${mutation.collection}\u0000${mutation.id}`),
+				touchedKeys.has(`${mutation.collection}\0${mutation.id}`),
 			);
 			if (!touchesFailedRecord) {
 				index++;
@@ -256,7 +257,7 @@ export function createStoreEngine(
 
 	function enqueue(batch: Batch): Promise<void> {
 		const { promise, resolve, reject } = Promise.withResolvers<void>();
-		pending.push({ ...batch, resolve, reject });
+		pending.push({ ...batch, promise, resolve, reject });
 		invalidateCache();
 		notify({
 			phase: "optimistic",
@@ -264,6 +265,13 @@ export function createStoreEngine(
 		});
 		drainQueue();
 		return promise;
+	}
+
+	async function settle(): Promise<void> {
+		assertNotDisposed();
+		const snapshot = pending.map((batch) => batch.promise);
+		await Promise.allSettled(snapshot);
+		assertNotDisposed();
 	}
 
 	function subscribe(
@@ -298,6 +306,7 @@ export function createStoreEngine(
 	return {
 		getCollectionData,
 		enqueue,
+		settle,
 		subscribe,
 		dispose,
 		assertNotDisposed,
